@@ -791,10 +791,211 @@ function drawChart() {
   }
 }
 
+/* ---------- radar ---------- */
+const RADAR_API = 'https://api.rainviewer.com/public/weather-maps.json';
+const RADAR_COLOR = 2;
+const RADAR_FRAME_MS = 650;
+
+const radarState = {
+  map: null,
+  layer: null,
+  marker: null,
+  host: '',
+  frames: [],
+  index: 0,
+  timer: null,
+  ready: false,
+  lastPlaceKey: '',
+};
+
+function prefersReducedMotion() {
+  return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+
+function radarTileUrl(path) {
+  return `${radarState.host}${path}/256/{z}/{x}/{y}/${RADAR_COLOR}/1_1.png`;
+}
+
+function radarFrameLabel(unix) {
+  const d = new Date(unix * 1000);
+  const hm = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  const diff = Math.max(0, Math.round((Date.now() - unix * 1000) / 60000));
+  let rel;
+  if (diff < 2) rel = 'сейчас';
+  else if (diff < 60) rel = `−${diff} мин`;
+  else {
+    const h = Math.floor(diff / 60);
+    const m = diff % 60;
+    rel = m ? `−${h} ч ${m} мин` : `−${h} ч`;
+  }
+  return `${hm} · ${rel}`;
+}
+
+function setRadarPlaying(on) {
+  if (on && radarState.ready && radarState.frames.length > 1 && !radarState.timer) {
+    radarState.timer = setInterval(() => {
+      showRadarFrame(radarState.index + 1);
+    }, RADAR_FRAME_MS);
+  } else if (!on && radarState.timer) {
+    clearInterval(radarState.timer);
+    radarState.timer = null;
+  }
+  const playing = !!radarState.timer;
+  const btn = $('radarPlay');
+  if (btn) {
+    btn.textContent = playing ? '⏸' : '▶';
+    btn.title = playing ? 'Пауза' : 'Запустить анимацию';
+    btn.setAttribute('aria-label', btn.title);
+    btn.setAttribute('aria-pressed', playing ? 'true' : 'false');
+  }
+}
+
+function showRadarFrame(i) {
+  const frames = radarState.frames;
+  if (!frames.length) return;
+  const n = frames.length;
+  radarState.index = ((Math.round(i) % n) + n) % n;
+  const frame = frames[radarState.index];
+  if (radarState.layer) radarState.layer.setUrl(radarTileUrl(frame.path));
+  const range = $('radarRange');
+  if (range) range.value = String(radarState.index);
+  const timeEl = $('radarTime');
+  if (timeEl) timeEl.textContent = radarFrameLabel(frame.time);
+}
+
+function radarFail(message) {
+  radarState.ready = false;
+  setRadarPlaying(false);
+  const err = $('radarError');
+  if (err) {
+    err.textContent = message;
+    err.hidden = false;
+  }
+  const badge = $('radarBadge');
+  if (badge) badge.textContent = 'недоступен';
+  const play = $('radarPlay');
+  const range = $('radarRange');
+  if (play) play.disabled = true;
+  if (range) range.disabled = true;
+}
+
+async function loadRadarFrames() {
+  try {
+    const res = await fetch(RADAR_API, { cache: 'no-store' });
+    if (!res.ok) throw new Error('rainviewer ' + res.status);
+    const json = await res.json();
+    const past = json && json.radar && Array.isArray(json.radar.past)
+      ? json.radar.past.filter((f) => f && f.path && typeof f.time === 'number')
+      : [];
+    if (!json || !json.host || !past.length) throw new Error('empty radar data');
+    if (!radarState.map) return;
+
+    radarState.host = String(json.host).replace(/\/$/, '');
+    radarState.frames = past;
+    radarState.layer = L.tileLayer(radarTileUrl(past[0].path), {
+      tileSize: 256,
+      opacity: 0.82,
+      zIndex: 5,
+      attribution: '&copy; <a href="https://www.rainviewer.com/" target="_blank" rel="noopener">RainViewer</a>',
+    }).addTo(radarState.map);
+    radarState.ready = true;
+
+    const range = $('radarRange');
+    if (range) {
+      range.min = '0';
+      range.max = String(past.length - 1);
+      range.value = '0';
+      range.disabled = false;
+    }
+    const play = $('radarPlay');
+    if (play) play.disabled = past.length < 2;
+    const badge = $('radarBadge');
+    if (badge) badge.textContent = 'за 2 часа';
+
+    const reduced = prefersReducedMotion();
+    const startIdx = reduced ? past.length - 1 : 0;
+    showRadarFrame(startIdx);
+    if (!reduced && past.length > 1) setRadarPlaying(true);
+  } catch (err) {
+    console.error(err);
+    radarFail('Не удалось загрузить данные радара. Попробуйте позже.');
+  }
+}
+
+function setRadarPlace(place) {
+  if (!place || !radarState.map) return;
+  const key = placeKey(place);
+  if (!key || key === radarState.lastPlaceKey) return;
+  const lat = Number(place.latitude);
+  const lng = Number(place.longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+  radarState.lastPlaceKey = key;
+  const ll = [lat, lng];
+  radarState.map.setView(ll, radarState.map.getZoom() || 7, { animate: !prefersReducedMotion() });
+  if (radarState.marker) {
+    radarState.marker.setLatLng(ll);
+    radarState.marker.bindTooltip(place.name, { direction: 'top', offset: [0, -10] });
+  }
+}
+
+function initRadarMap() {
+  const el = $('radarMap');
+  if (!el) return;
+  if (typeof L === 'undefined') {
+    radarFail('Не удалось загрузить библиотеку карты.');
+    return;
+  }
+  try {
+    radarState.map = L.map(el, {
+      center: [DEFAULT_PLACE.latitude, DEFAULT_PLACE.longitude],
+      zoom: 7,
+      minZoom: 3,
+      maxZoom: 11,
+      zoomControl: true,
+      scrollWheelZoom: false,
+      attributionControl: true,
+      zoomAnimation: !prefersReducedMotion(),
+      fadeAnimation: !prefersReducedMotion(),
+    });
+    // Esri World Dark Gray Canvas — тёмная подложка без API-ключа
+    // (CartoDB Dark Matter теперь отдаёт плитки только с ключом).
+    L.tileLayer('https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+      maxZoom: 16,
+      zIndex: 1,
+      attribution: 'Tiles &copy; <a href="https://www.esri.com/" target="_blank" rel="noopener">Esri</a> &mdash; Esri, DeLorme, NAVTEQ',
+    }).addTo(radarState.map);
+    L.tileLayer('https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
+      maxZoom: 16,
+      zIndex: 2,
+    }).addTo(radarState.map);
+    radarState.marker = L.circleMarker([DEFAULT_PLACE.latitude, DEFAULT_PLACE.longitude], {
+      radius: 7,
+      color: '#ffffff',
+      weight: 2,
+      fillColor: '#8fd3ff',
+      fillOpacity: 1,
+      opacity: 0.95,
+    }).addTo(radarState.map);
+  } catch (err) {
+    console.error(err);
+    radarFail('Не удалось инициализировать карту.');
+    return;
+  }
+
+  $('radarPlay').addEventListener('click', () => setRadarPlaying(!radarState.timer));
+  $('radarRange').addEventListener('input', (e) => {
+    setRadarPlaying(false);
+    showRadarFrame(Number(e.target.value));
+  });
+
+  loadRadarFrames();
+}
+
 /* ---------- orchestration ---------- */
 function renderAll() {
   renderFavorites();
   renderCurrent();
+  if (state.place) setRadarPlace(state.place);
   renderHourly();
   renderWeekly();
   renderOutfit();
@@ -1121,7 +1322,10 @@ function initEvents() {
   let resizeTimer;
   window.addEventListener('resize', () => {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(drawChart, 160);
+    resizeTimer = setTimeout(() => {
+      drawChart();
+      if (radarState.map) radarState.map.invalidateSize();
+    }, 160);
   });
 }
 
@@ -1130,6 +1334,7 @@ async function init() {
   loadState();
   buildBackground();
   initEvents();
+  initRadarMap();
   renderFavorites();
   $('unitToggle').textContent = state.units === 'f' ? '°F' : '°C';
 

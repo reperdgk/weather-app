@@ -9,7 +9,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=7">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<link rel="stylesheet" href="styles.css?v=8">
 </head>
 <body data-weather="clear-day">
 
@@ -132,6 +133,22 @@
       </div>
     </section>
 
+    <section class="card card-radar glass">
+      <div class="card-head">
+        <h2>Радар осадков</h2>
+        <span class="badge" id="radarBadge">загрузка…</span>
+      </div>
+      <div class="radar-wrap">
+        <div class="radar-map" id="radarMap" aria-label="Карта осадков"></div>
+        <div class="radar-error" id="radarError" hidden></div>
+      </div>
+      <div class="radar-controls">
+        <button class="radar-play" id="radarPlay" type="button" aria-label="Запустить анимацию" title="Запустить анимацию">▶</button>
+        <input class="radar-range" id="radarRange" type="range" min="0" max="0" value="0" step="1" aria-label="Кадр радара">
+        <span class="radar-time" id="radarTime">--:--</span>
+      </div>
+    </section>
+
     <section class="card card-weekly glass">
       <div class="card-head">
         <h2>На 7 дней</h2>
@@ -142,12 +159,13 @@
   </main>
 
   <footer class="footer">
-    <span>Данные: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> · бесплатно, без ключей</span>
+    <span>Данные: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> · <a href="https://www.rainviewer.com/" target="_blank" rel="noopener">RainViewer</a> · бесплатно, без ключей</span>
     <span class="footer-dot">•</span>
     <span id="updatedAt">Обновлено: —</span>
   </footer>
 </div>
 
-<script src="app.js?v=7"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>
