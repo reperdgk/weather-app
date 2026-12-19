@@ -16,6 +16,7 @@ const DEFAULT_PLACE = {
 };
 
 const STORE_KEY = 'weatherapp.state.v1';
+const FAV_KEY = 'weatherapp.favorites.v1';
 
 const WMO = {
   0:  ['Ясно', '☀️', '🌙'],
@@ -55,6 +56,9 @@ const state = {
   range: 24,
   suggestions: [],
   activeSuggestion: -1,
+  favResults: [],
+  favActive: -1,
+  favorites: [],
   lastUpdated: null,
 };
 
@@ -65,17 +69,177 @@ const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 function loadState() {
   try {
     const raw = localStorage.getItem(STORE_KEY);
-    if (!raw) return;
-    const saved = JSON.parse(raw);
-    if (saved.place && typeof saved.place.latitude === 'number') state.place = saved.place;
-    if (saved.units === 'f') state.units = 'f';
+    if (raw) {
+      const saved = JSON.parse(raw);
+      if (saved.place && typeof saved.place.latitude === 'number') state.place = saved.place;
+      if (saved.units === 'f') state.units = 'f';
+    }
   } catch (e) { /* ignore */ }
+
+  try {
+    const rawFav = localStorage.getItem(FAV_KEY);
+    if (rawFav) {
+      const list = JSON.parse(rawFav);
+      if (Array.isArray(list)) {
+        state.favorites = list
+          .filter((p) => p && typeof p.latitude === 'number' && typeof p.longitude === 'number' && p.name)
+          .map(cleanPlace);
+        return;
+      }
+    }
+    state.favorites = [cleanPlace(state.place || DEFAULT_PLACE)];
+  } catch (e) {
+    state.favorites = [cleanPlace(state.place || DEFAULT_PLACE)];
+  }
 }
 
 function saveState() {
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify({ place: state.place, units: state.units }));
   } catch (e) { /* ignore */ }
+}
+
+/* ---------- favorites ---------- */
+function cleanPlace(p) {
+  return {
+    name: String(p.name || ''),
+    admin1: p.admin1 || '',
+    country: p.country || '',
+    latitude: Number(p.latitude),
+    longitude: Number(p.longitude),
+    timezone: p.timezone || 'auto',
+  };
+}
+
+function placeKey(p) {
+  if (!p) return '';
+  return `${Number(p.latitude).toFixed(4)},${Number(p.longitude).toFixed(4)}`;
+}
+
+function saveFavorites() {
+  try {
+    localStorage.setItem(FAV_KEY, JSON.stringify(state.favorites));
+  } catch (e) { /* ignore */ }
+}
+
+function isFavorite(p) {
+  const k = placeKey(p);
+  if (!k) return false;
+  return state.favorites.some((f) => placeKey(f) === k);
+}
+
+function addFavorite(p) {
+  if (!p) return false;
+  const place = cleanPlace(p);
+  if (isFavorite(place)) return false;
+  state.favorites.push(place);
+  saveFavorites();
+  renderFavorites();
+  return true;
+}
+
+function removeFavorite(p) {
+  const k = placeKey(p);
+  const before = state.favorites.length;
+  state.favorites = state.favorites.filter((f) => placeKey(f) !== k);
+  if (state.favorites.length === before) return false;
+  saveFavorites();
+  renderFavorites();
+  return true;
+}
+
+function renderFavorites() {
+  const list = $('favList');
+  if (!list) return;
+  list.innerHTML = '';
+
+  if (!state.favorites.length) {
+    const empty = document.createElement('span');
+    empty.className = 'fav-empty';
+    empty.textContent = 'Нет избранных городов — нажмите ＋, чтобы добавить';
+    list.appendChild(empty);
+  } else {
+    state.favorites.forEach((place) => {
+      const active = placeKey(place) === placeKey(state.place);
+      const chip = document.createElement('div');
+      chip.className = 'fav-chip' + (active ? ' active' : '');
+
+      const main = document.createElement('button');
+      main.type = 'button';
+      main.className = 'fav-chip-main';
+      main.title = place.name + (place.admin1 ? ', ' + place.admin1 : '');
+      if (active) main.setAttribute('aria-current', 'true');
+      const name = document.createElement('span');
+      name.className = 'fav-name';
+      name.textContent = place.name;
+      main.appendChild(name);
+      main.addEventListener('click', () => {
+        if (placeKey(state.place) === placeKey(place)) return;
+        loadPlace(place);
+      });
+
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'fav-chip-remove';
+      rm.textContent = '×';
+      rm.title = 'Убрать из избранного';
+      rm.setAttribute('aria-label', 'Убрать «' + place.name + '» из избранного');
+      rm.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (removeFavorite(place)) showToast(`«${place.name}» убран из избранного`);
+      });
+
+      chip.appendChild(main);
+      chip.appendChild(rm);
+      list.appendChild(chip);
+    });
+  }
+
+  const star = $('favStar');
+  if (star) {
+    const fav = !!state.place && isFavorite(state.place);
+    star.textContent = fav ? '★' : '☆';
+    star.classList.toggle('active', fav);
+    star.title = fav ? 'Убрать из избранного' : 'Добавить в избранное';
+    star.setAttribute('aria-label', star.title);
+    star.setAttribute('aria-pressed', fav ? 'true' : 'false');
+  }
+}
+
+function renderFavResults(list, emptyMsg) {
+  const box = $('favResults');
+  if (!box) return;
+  state.favResults = list || [];
+  state.favActive = -1;
+  box.innerHTML = '';
+
+  if (!state.favResults.length) {
+    if (emptyMsg) {
+      const li = document.createElement('li');
+      li.className = 'fav-res-empty';
+      li.textContent = emptyMsg;
+      box.appendChild(li);
+      box.classList.add('open');
+    } else {
+      box.classList.remove('open');
+    }
+    return;
+  }
+
+  state.favResults.forEach((p, i) => {
+    const li = document.createElement('li');
+    li.dataset.i = String(i);
+    const nm = document.createElement('span');
+    nm.className = 'fav-res-name';
+    nm.textContent = p.name + (isFavorite(p) ? ' ★' : '');
+    const rg = document.createElement('span');
+    rg.className = 'fav-res-region';
+    rg.textContent = [p.admin1, p.country].filter(Boolean).join(', ');
+    li.appendChild(nm);
+    li.appendChild(rg);
+    box.appendChild(li);
+  });
+  box.classList.add('open');
 }
 
 function fmtTemp(celsius, withDegree = false) {
@@ -629,6 +793,7 @@ function drawChart() {
 
 /* ---------- orchestration ---------- */
 function renderAll() {
+  renderFavorites();
   renderCurrent();
   renderHourly();
   renderWeekly();
@@ -793,6 +958,117 @@ function initEvents() {
 
   document.addEventListener('click', (e) => {
     if (!form.contains(e.target)) box.classList.remove('open');
+    const favPicker = $('favPicker');
+    if (!favPicker.hidden && !$('favorites').contains(e.target)) closeFavPicker();
+  });
+
+  /* favorites */
+  const favPicker = $('favPicker');
+  const favInput = $('favInput');
+  const favResults = $('favResults');
+  const favAdd = $('favAdd');
+  let favDebounce;
+
+  function closeFavPicker() {
+    clearTimeout(favDebounce);
+    favPicker.hidden = true;
+    favAdd.classList.remove('active');
+    renderFavResults([]);
+    favInput.value = '';
+  }
+
+  function pickFav(place) {
+    if (!place) return;
+    const added = addFavorite(place);
+    if (added) showToast(`«${place.name}» в избранном`);
+    closeFavPicker();
+    if (placeKey(state.place) !== placeKey(place)) loadPlace(place);
+  }
+
+  function moveFav(dir) {
+    if (!state.favResults.length) return;
+    state.favActive = (state.favActive + dir + state.favResults.length) % state.favResults.length;
+    Array.from(favResults.children).forEach((el, i) => el.classList.toggle('active', i === state.favActive));
+    const el = favResults.children[state.favActive];
+    if (el) el.scrollIntoView({ block: 'nearest' });
+  }
+
+  async function searchFav(q) {
+    try {
+      let results = await geocode(q);
+      if (!results.length && /[а-яё]/i.test(q)) results = await geocode(translit(q));
+      if (favInput.value.trim() !== q || favPicker.hidden) return;
+      renderFavResults(results, results.length ? '' : 'Город не найден');
+    } catch (err) {
+      console.error(err);
+      if (favInput.value.trim() === q && !favPicker.hidden) {
+        renderFavResults([], 'Ошибка поиска. Проверьте соединение.');
+      }
+    }
+  }
+
+  $('favStar').addEventListener('click', () => {
+    if (!state.place) return;
+    if (isFavorite(state.place)) {
+      removeFavorite(state.place);
+      showToast(`«${state.place.name}» убран из избранного`);
+    } else {
+      addFavorite(state.place);
+      showToast(`«${state.place.name}» добавлен в избранное`);
+    }
+  });
+
+  favAdd.addEventListener('click', () => {
+    if (favPicker.hidden) {
+      favPicker.hidden = false;
+      favAdd.classList.add('active');
+      favInput.value = '';
+      renderFavResults([]);
+      setTimeout(() => favInput.focus(), 0);
+    } else {
+      closeFavPicker();
+    }
+  });
+
+  favInput.addEventListener('input', () => {
+    clearTimeout(favDebounce);
+    const q = favInput.value.trim();
+    if (q.length < 2) { renderFavResults([]); return; }
+    favDebounce = setTimeout(() => searchFav(q), 320);
+  });
+
+  favInput.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); moveFav(1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); moveFav(-1); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeFavPicker(); }
+  });
+
+  $('favForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    clearTimeout(favDebounce);
+    const q = favInput.value.trim();
+    if (q.length < 2) { favInput.focus(); return; }
+    if (state.favActive >= 0 && state.favResults[state.favActive]) {
+      pickFav(state.favResults[state.favActive]);
+      return;
+    }
+    try {
+      let results = await geocode(q);
+      if (!results.length && /[а-яё]/i.test(q)) results = await geocode(translit(q));
+      if (!results.length) { renderFavResults([], 'Город не найден'); return; }
+      if (results.length === 1) { pickFav(results[0]); return; }
+      renderFavResults(results);
+    } catch (err) {
+      console.error(err);
+      renderFavResults([], 'Ошибка поиска. Проверьте соединение.');
+    }
+  });
+
+  favResults.addEventListener('click', (e) => {
+    const li = e.target.closest('li[data-i]');
+    if (!li) return;
+    const place = state.favResults[Number(li.dataset.i)];
+    if (place) pickFav(place);
   });
 
   $('unitToggle').addEventListener('click', () => {
@@ -854,6 +1130,7 @@ async function init() {
   loadState();
   buildBackground();
   initEvents();
+  renderFavorites();
   $('unitToggle').textContent = state.units === 'f' ? '°F' : '°C';
 
   await loadPlace(state.place || DEFAULT_PLACE);

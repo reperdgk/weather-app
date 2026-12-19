@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=6">
+<link rel="stylesheet" href="styles.css?v=7">
 </head>
 <body data-weather="clear-day">
 
@@ -40,11 +40,26 @@
     <button class="unit-toggle" id="unitToggle" title="Переключить единицы">°C</button>
   </header>
 
+  <nav class="favorites" id="favorites" aria-label="Избранные города">
+    <div class="fav-scroll" id="favList"></div>
+    <button class="fav-add" id="favAdd" type="button" aria-label="Добавить город в избранное" title="Добавить город">＋</button>
+    <div class="fav-picker" id="favPicker" hidden>
+      <form class="fav-form" id="favForm" autocomplete="off">
+        <input id="favInput" type="text" placeholder="Название города…" aria-label="Поиск города для избранного">
+        <button type="submit" aria-label="Добавить">＋</button>
+      </form>
+      <ul class="fav-results" id="favResults"></ul>
+    </div>
+  </nav>
+
   <main class="dashboard">
     <section class="card card-hero glass" id="currentCard">
       <div class="hero-top">
         <div>
-          <p class="location" id="locationName">Наро-Фоминск</p>
+          <div class="location-line">
+            <p class="location" id="locationName">Наро-Фоминск</p>
+            <button class="fav-star" id="favStar" type="button" aria-label="Добавить в избранное" title="Добавить в избранное">☆</button>
+          </div>
           <p class="location-sub" id="locationSub">Московская область, Россия</p>
         </div>
         <div class="hero-time" id="localTime">--:--</div>
@@ -133,6 +148,6 @@
   </footer>
 </div>
 
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>
