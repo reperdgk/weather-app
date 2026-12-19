@@ -792,7 +792,23 @@ function drawChart() {
 }
 
 /* ---------- radar ---------- */
-const RADAR_API = 'https://api.rainviewer.com/public/weather-maps.json';
+// LibreWXR — RainViewer-совместимый публичный API: максимум zoom 12 и глобальные
+// наблюдаемые осадки (NOAA RRQPE), включая Россию. RainViewer оставлен резервом:
+// с 2026 года его бесплатные плитки ограничены zoom 7 и не покрывают Россию.
+const RADAR_SOURCES = [
+  {
+    name: 'LibreWXR',
+    api: 'https://api.librewxr.net/public/weather-maps.json',
+    maxNativeZoom: 12,
+    attribution: 'Radar data &copy; <a href="https://librewxr.net/" target="_blank" rel="noopener">LibreWXR</a>',
+  },
+  {
+    name: 'RainViewer',
+    api: 'https://api.rainviewer.com/public/weather-maps.json',
+    maxNativeZoom: 7,
+    attribution: '&copy; <a href="https://www.rainviewer.com/" target="_blank" rel="noopener">RainViewer</a>',
+  },
+];
 const RADAR_COLOR = 2;
 const RADAR_FRAME_MS = 650;
 
@@ -801,6 +817,7 @@ const radarState = {
   layer: null,
   marker: null,
   host: '',
+  sourceName: '',
   frames: [],
   index: 0,
   timer: null,
@@ -879,47 +896,69 @@ function radarFail(message) {
   if (range) range.disabled = true;
 }
 
-async function loadRadarFrames() {
+async function fetchRadarSource(source) {
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeout = ctrl ? setTimeout(() => ctrl.abort(), 9000) : null;
   try {
-    const res = await fetch(RADAR_API, { cache: 'no-store' });
-    if (!res.ok) throw new Error('rainviewer ' + res.status);
+    const res = await fetch(source.api, {
+      cache: 'no-store',
+      signal: ctrl ? ctrl.signal : undefined,
+    });
+    if (!res.ok) throw new Error(`${source.name} ${res.status}`);
     const json = await res.json();
     const past = json && json.radar && Array.isArray(json.radar.past)
       ? json.radar.past.filter((f) => f && f.path && typeof f.time === 'number')
       : [];
-    if (!json || !json.host || !past.length) throw new Error('empty radar data');
-    if (!radarState.map) return;
-
-    radarState.host = String(json.host).replace(/\/$/, '');
-    radarState.frames = past;
-    radarState.layer = L.tileLayer(radarTileUrl(past[0].path), {
-      tileSize: 256,
-      opacity: 0.82,
-      zIndex: 5,
-      attribution: '&copy; <a href="https://www.rainviewer.com/" target="_blank" rel="noopener">RainViewer</a>',
-    }).addTo(radarState.map);
-    radarState.ready = true;
-
-    const range = $('radarRange');
-    if (range) {
-      range.min = '0';
-      range.max = String(past.length - 1);
-      range.value = '0';
-      range.disabled = false;
-    }
-    const play = $('radarPlay');
-    if (play) play.disabled = past.length < 2;
-    const badge = $('radarBadge');
-    if (badge) badge.textContent = 'за 2 часа';
-
-    const reduced = prefersReducedMotion();
-    const startIdx = reduced ? past.length - 1 : 0;
-    showRadarFrame(startIdx);
-    if (!reduced && past.length > 1) setRadarPlaying(true);
-  } catch (err) {
-    console.error(err);
-    radarFail('Не удалось загрузить данные радара. Попробуйте позже.');
+    if (!json || !json.host || !past.length) throw new Error(`${source.name}: empty radar data`);
+    return { json, past };
+  } finally {
+    if (timeout) clearTimeout(timeout);
   }
+}
+
+async function loadRadarFrames() {
+  let lastErr = null;
+  for (const source of RADAR_SOURCES) {
+    try {
+      const { json, past } = await fetchRadarSource(source);
+      if (!radarState.map) return;
+
+      radarState.host = String(json.host).replace(/\/$/, '');
+      radarState.frames = past;
+      radarState.sourceName = source.name;
+      radarState.layer = L.tileLayer(radarTileUrl(past[0].path), {
+        tileSize: 256,
+        opacity: 0.82,
+        zIndex: 5,
+        maxNativeZoom: source.maxNativeZoom,
+        attribution: source.attribution,
+      }).addTo(radarState.map);
+      radarState.ready = true;
+
+      const range = $('radarRange');
+      if (range) {
+        range.min = '0';
+        range.max = String(past.length - 1);
+        range.value = '0';
+        range.disabled = false;
+      }
+      const play = $('radarPlay');
+      if (play) play.disabled = past.length < 2;
+      const badge = $('radarBadge');
+      if (badge) badge.textContent = 'за 2 часа';
+
+      const reduced = prefersReducedMotion();
+      const startIdx = reduced ? past.length - 1 : 0;
+      showRadarFrame(startIdx);
+      if (!reduced && past.length > 1) setRadarPlaying(true);
+      return;
+    } catch (err) {
+      lastErr = err;
+      console.warn(`Radar source failed: ${source.name}`, err);
+    }
+  }
+  console.error(lastErr);
+  radarFail('Не удалось загрузить данные радара. Попробуйте позже.');
 }
 
 function setRadarPlace(place) {
