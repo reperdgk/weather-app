@@ -4,6 +4,7 @@
 :root {
   --glass-bg: rgba(255, 255, 255, 0.12);
   --glass-bg-strong: rgba(255, 255, 255, 0.18);
+  --glass-fill: linear-gradient(160deg, rgba(52, 61, 86, .88), rgba(40, 49, 72, .88));
   --glass-border: rgba(255, 255, 255, 0.26);
   --glass-shadow: 0 18px 50px rgba(6, 10, 30, 0.35);
   --text: #f4f7ff;
@@ -34,6 +35,7 @@ body.light {
   --text-faint: rgba(14, 26, 43, .52);
   --glass-bg: rgba(255, 255, 255, .38);
   --glass-bg-strong: rgba(255, 255, 255, .55);
+  --glass-fill: linear-gradient(160deg, rgba(190, 222, 250, .88), rgba(176, 212, 244, .88));
   --glass-border: rgba(255, 255, 255, .72);
   --glass-shadow: 0 18px 44px rgba(40, 70, 120, .18);
 }
@@ -83,11 +85,14 @@ body[data-weather="thunder"] .sky-gradient { background: linear-gradient(165deg,
   background: radial-gradient(circle at 35% 35%, #fffbe8, #ffd34d 55%, #ff9f1a 100%);
   box-shadow: 0 0 70px 30px rgba(255, 200, 80, .55), 0 0 160px 80px rgba(255, 170, 40, .25);
   animation: sunPulse 6s ease-in-out infinite;
+  animation-play-state: paused;
   will-change: transform;
 }
 body[data-weather="clear-day"] .sun,
 body[data-weather="cloudy-day"] .sun { opacity: 1; transform: scale(1); }
 body[data-weather="cloudy-day"] .sun { opacity: .55; }
+body[data-weather="clear-day"] .sun-core,
+body[data-weather="cloudy-day"] .sun-core { animation-play-state: running; }
 @keyframes sunPulse {
   0%, 100% { transform: scale(1); }
   50% { transform: scale(1.07); }
@@ -132,10 +137,11 @@ body[data-weather="cloudy-night"] .moon { opacity: .45; }
     radial-gradient(1.4px 1.4px at 8% 62%, #fff, transparent),
     radial-gradient(1.2px 1.2px at 92% 58%, #cfe0ff, transparent);
   animation: twinkle 5s ease-in-out infinite alternate;
+  animation-play-state: paused;
 }
 body[data-weather="clear-night"] .stars,
 body[data-weather="cloudy-night"] .stars,
-body[data-weather="thunder"] .stars { opacity: .9; }
+body[data-weather="thunder"] .stars { opacity: .9; animation-play-state: running; }
 body[data-weather="cloudy-night"] .stars { opacity: .35; }
 @keyframes twinkle { from { opacity: .55; } to { opacity: 1; } }
 
@@ -146,13 +152,18 @@ body[data-weather="cloudy-night"] .clouds,
 body[data-weather="rain"] .clouds,
 body[data-weather="snow"] .clouds,
 body[data-weather="thunder"] .clouds { opacity: 1; }
+body[data-weather="cloudy-day"] .cloud,
+body[data-weather="cloudy-night"] .cloud,
+body[data-weather="rain"] .cloud,
+body[data-weather="snow"] .cloud,
+body[data-weather="thunder"] .cloud { animation-play-state: running; }
 
 .cloud {
   position: absolute;
   border-radius: 50%;
   background: radial-gradient(closest-side, rgba(255,255,255,.88), rgba(232,240,252,.5) 55%, rgba(215,226,244,0) 100%);
   animation: drift linear infinite;
-  will-change: transform;
+  animation-play-state: paused;
 }
 body[data-weather="cloudy-night"] .cloud,
 body[data-weather="thunder"] .cloud { background: radial-gradient(closest-side, rgba(150,165,195,.5), rgba(95,110,140,.28) 55%, rgba(60,72,98,0) 100%); }
@@ -166,6 +177,8 @@ body[data-weather="thunder"] .cloud { background: radial-gradient(closest-side, 
 .rain { position: absolute; inset: 0; opacity: 0; transition: opacity .8s ease; }
 body[data-weather="rain"] .rain,
 body[data-weather="thunder"] .rain { opacity: 1; }
+body[data-weather="rain"] .drop,
+body[data-weather="thunder"] .drop { animation-play-state: running; }
 .drop {
   position: absolute;
   top: -12%;
@@ -174,7 +187,7 @@ body[data-weather="thunder"] .rain { opacity: 1; }
   border-radius: 2px;
   background: linear-gradient(to bottom, rgba(200,225,255,0), rgba(190,220,255,.75));
   animation: fall linear infinite;
-  will-change: transform;
+  animation-play-state: paused;
 }
 @keyframes fall {
   to { transform: translateY(120vh); }
@@ -183,6 +196,7 @@ body[data-weather="thunder"] .rain { opacity: 1; }
 /* Snow */
 .snow { position: absolute; inset: 0; opacity: 0; transition: opacity .8s ease; }
 body[data-weather="snow"] .snow { opacity: 1; }
+body[data-weather="snow"] .flake { animation-play-state: running; }
 .flake {
   position: absolute;
   top: -6%;
@@ -190,7 +204,7 @@ body[data-weather="snow"] .snow { opacity: 1; }
   background: #fff;
   box-shadow: 0 0 6px rgba(255,255,255,.9);
   animation: snowfall linear infinite;
-  will-change: transform;
+  animation-play-state: paused;
 }
 @keyframes snowfall {
   to { transform: translate3d(30px, 112vh, 0); }
@@ -207,8 +221,9 @@ body[data-weather="snow"] .snow { opacity: 1; }
     radial-gradient(50% 35% at 70% 40%, rgba(255,255,255,.35), transparent 70%),
     radial-gradient(45% 30% at 45% 80%, rgba(255,255,255,.3), transparent 70%);
   animation: fogMove 18s ease-in-out infinite alternate;
+  animation-play-state: paused;
 }
-body[data-weather="fog"] .fog-layer { opacity: 1; }
+body[data-weather="fog"] .fog-layer { opacity: 1; animation-play-state: running; }
 @keyframes fogMove {
   from { transform: translate3d(-3%, 0, 0) scale(1.05); }
   to { transform: translate3d(3%, -2%, 0) scale(1.12); }
@@ -279,8 +294,6 @@ body[data-weather="thunder"] .lightning { animation: flash 7s linear infinite; }
   border-radius: 999px;
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
-  backdrop-filter: blur(var(--blur));
-  -webkit-backdrop-filter: blur(var(--blur));
   box-shadow: var(--glass-shadow);
   transition: background .3s ease, border-color .3s ease;
 }
@@ -324,8 +337,6 @@ body[data-weather="thunder"] .lightning { animation: flash 7s linear infinite; }
   border-radius: 20px;
   background: rgba(18, 26, 46, .82);
   border: 1px solid rgba(255,255,255,.18);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
   box-shadow: 0 24px 60px rgba(0,0,0,.45);
   max-height: 320px;
   overflow-y: auto;
@@ -363,8 +374,6 @@ body[data-weather="thunder"] .lightning { animation: flash 7s linear infinite; }
   color: var(--text);
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
-  backdrop-filter: blur(var(--blur));
-  -webkit-backdrop-filter: blur(var(--blur));
   box-shadow: var(--glass-shadow);
   transition: background .25s ease, transform .2s ease;
 }
@@ -404,8 +413,6 @@ body[data-weather="thunder"] .lightning { animation: flash 7s linear infinite; }
   border-radius: 999px;
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
-  backdrop-filter: blur(var(--blur));
-  -webkit-backdrop-filter: blur(var(--blur));
   box-shadow: 0 8px 24px rgba(6, 10, 30, .22);
   transition: background .25s ease, border-color .25s ease, transform .2s ease, box-shadow .25s ease;
   overflow: hidden;
@@ -466,8 +473,6 @@ body[data-weather="thunder"] .lightning { animation: flash 7s linear infinite; }
   cursor: pointer;
   display: grid;
   place-items: center;
-  backdrop-filter: blur(var(--blur));
-  -webkit-backdrop-filter: blur(var(--blur));
   box-shadow: 0 8px 24px rgba(6, 10, 30, .22);
   transition: background .25s ease, transform .25s ease, border-color .25s ease;
 }
@@ -486,8 +491,6 @@ body[data-weather="thunder"] .lightning { animation: flash 7s linear infinite; }
   border-radius: 22px;
   background: rgba(18, 26, 46, .9);
   border: 1px solid rgba(255, 255, 255, .18);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
   box-shadow: 0 24px 60px rgba(0, 0, 0, .45);
   color: #eef4ff;
   z-index: 70;
@@ -564,11 +567,9 @@ body[data-weather="thunder"] .lightning { animation: flash 7s linear infinite; }
 
 /* ===== Glass cards ===== */
 .glass {
-  background: var(--glass-bg);
+  background: var(--glass-fill);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius);
-  backdrop-filter: blur(var(--blur));
-  -webkit-backdrop-filter: blur(var(--blur));
   box-shadow: var(--glass-shadow), inset 0 1px 0 rgba(255,255,255,.22);
   position: relative;
   overflow: hidden;
@@ -1138,6 +1139,27 @@ body.light .radar-time.forecast { color: #1f6fb8; }
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
+/* ===== Paint & scroll efficiency ===== */
+/* Карточки ниже сгиба не рендерятся, пока не приблизятся к экрану:
+   это сильно разгружает отрисовку и прокрутку длинной страницы. */
+.card-outfit,
+.card-hourly,
+.card-chart,
+.card-sky,
+.card-weekly {
+  content-visibility: auto;
+}
+.card-outfit { contain-intrinsic-size: auto 340px; }
+.card-hourly { contain-intrinsic-size: auto 244px; }
+.card-chart { contain-intrinsic-size: auto 320px; }
+.card-sky { contain-intrinsic-size: auto 440px; }
+.card-weekly { contain-intrinsic-size: auto 520px; }
+
+/* Анимации карточки «Солнце и луна» останавливаются, когда она вне экрана. */
+.card-sky.is-paused .sky-stars circle,
+.card-sky.is-paused .sky-bob,
+.card-sky.is-paused .sky-sun-rays { animation-play-state: paused; }
+
 /* ===== Scroll performance ===== */
 body.is-scrolling .bg-scene .cloud,
 body.is-scrolling .bg-scene .drop,
@@ -1145,8 +1167,21 @@ body.is-scrolling .bg-scene .flake,
 body.is-scrolling .bg-scene .sun-core,
 body.is-scrolling .bg-scene .fog-layer,
 body.is-scrolling .bg-scene .stars,
+body.is-scrolling .bg-scene .lightning,
+body.is-scrolling .sky-stars circle,
+body.is-scrolling .sky-bob,
+body.is-scrolling .sky-sun-rays,
 body.is-scrolling .hero-icon,
 body.is-scrolling .outfit-emoji { animation-play-state: paused; }
+
+/* Окно не в фокусе (например, пользователь смотрит видео в другом окне) —
+   полностью замораживаем декоративные анимации, чтобы не нагружать GPU. */
+body.is-idle .bg-scene *,
+body.is-idle .hero-icon,
+body.is-idle .outfit-emoji,
+body.is-idle .sky-stars circle,
+body.is-idle .sky-bob,
+body.is-idle .sky-sun-rays { animation-play-state: paused !important; }
 
 /* ===== Light scene tuning ===== */
 body.light .stat,

@@ -825,6 +825,9 @@ const radarState = {
   pastCount: 0,
   index: 0,
   timer: null,
+  playing: false,
+  visible: true,
+  focused: true,
   ready: false,
   loading: false,
   lastFetchAt: 0,
@@ -858,7 +861,7 @@ function radarFrameLabel(unix, forecast) {
 }
 
 function renderRadarPlayButton() {
-  const playing = !!radarState.timer;
+  const playing = !!radarState.playing;
   const btn = $('radarPlay');
   if (!btn) return;
   btn.textContent = playing ? '⏸' : '▶';
@@ -868,11 +871,17 @@ function renderRadarPlayButton() {
 }
 
 function scheduleRadarTick(delay) {
-  if (radarState.timer) clearTimeout(radarState.timer);
+  clearTimeout(radarState.timer);
   radarState.timer = setTimeout(() => {
     radarState.timer = null;
     const frames = radarState.frames;
-    if (!radarState.ready || frames.length < 2) {
+    if (!radarState.playing || !radarState.ready || frames.length < 2) {
+      radarState.playing = false;
+      renderRadarPlayButton();
+      return;
+    }
+    // Не крутим анимацию, пока карта вне экрана или вкладка скрыта.
+    if (!radarState.visible || document.hidden) {
       renderRadarPlayButton();
       return;
     }
@@ -886,11 +895,23 @@ function scheduleRadarTick(delay) {
   }, delay);
 }
 
+function syncRadarPlayback() {
+  const canPlay = radarState.playing && radarState.ready && radarState.frames.length > 1
+    && radarState.visible && radarState.focused && !document.hidden;
+  if (canPlay) {
+    if (!radarState.timer) scheduleRadarTick(RADAR_FRAME_MS);
+  } else if (radarState.timer) {
+    clearTimeout(radarState.timer);
+    radarState.timer = null;
+  }
+}
+
 function setRadarPlaying(on) {
-  if (on && radarState.ready && radarState.frames.length > 1) {
-    scheduleRadarTick(RADAR_FRAME_MS);
-  } else if (!on) {
-    if (radarState.timer) clearTimeout(radarState.timer);
+  radarState.playing = !!(on && radarState.ready && radarState.frames.length > 1);
+  if (radarState.playing) {
+    syncRadarPlayback();
+  } else {
+    clearTimeout(radarState.timer);
     radarState.timer = null;
   }
   renderRadarPlayButton();
@@ -967,7 +988,7 @@ function applyRadarSource(source, json, past, nowcast) {
   const pastCount = past.length;
 
   const wasReady = radarState.ready;
-  const wasPlaying = !!radarState.timer;
+  const wasPlaying = radarState.playing;
   const prevFrames = radarState.frames;
   const prevIndex = radarState.index;
   const prevTs = prevFrames[prevIndex] ? prevFrames[prevIndex].time : null;
@@ -1023,12 +1044,13 @@ function applyRadarSource(source, json, past, nowcast) {
 
   if (!wasReady) {
     // Сразу показываем самый свежий кадр, а анимацию (история → прогноз)
-    // запускаем только при отсутствии reduced-motion.
+    // запускаем только при отсутствии reduced-motion и когда карта видна.
     if (!prefersReducedMotion() && frames.length > 1) setRadarPlaying(true);
-    else renderRadarPlayButton();
+    else { radarState.playing = false; renderRadarPlayButton(); }
   } else if (wasPlaying) {
     setRadarPlaying(true);
   } else {
+    radarState.playing = false;
     renderRadarPlayButton();
   }
 }
@@ -1146,10 +1168,30 @@ function initRadarMap() {
     return;
   }
 
-  $('radarPlay').addEventListener('click', () => setRadarPlaying(!radarState.timer));
+  $('radarPlay').addEventListener('click', () => setRadarPlaying(!radarState.playing));
   $('radarRange').addEventListener('input', (e) => {
     setRadarPlaying(false);
     showRadarFrame(Number(e.target.value));
+  });
+
+  // Анимация радара идёт только когда карточка на экране.
+  if (typeof IntersectionObserver !== 'undefined') {
+    const radarCard = el.closest('.card-radar') || el;
+    const radarIO = new IntersectionObserver((entries) => {
+      radarState.visible = entries[entries.length - 1].isIntersecting;
+      syncRadarPlayback();
+    }, { rootMargin: '100px 0px' });
+    radarIO.observe(radarCard);
+  }
+
+  radarState.focused = document.hasFocus();
+  window.addEventListener('focus', () => {
+    radarState.focused = true;
+    syncRadarPlayback();
+  });
+  window.addEventListener('blur', () => {
+    radarState.focused = false;
+    syncRadarPlayback();
   });
 
   loadRadarFrames();
@@ -1158,8 +1200,32 @@ function initRadarMap() {
   setInterval(refreshRadarFrames, 60 * 1000);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) refreshRadarFrames();
+    syncRadarPlayback();
   });
   window.addEventListener('online', refreshRadarFrames);
+}
+
+// Когда окно приложения не в фокусе (например, пользователь смотрит видео в
+// другом окне), полностью останавливаем декоративные анимации — они не
+// нагружают видеокарту и не мешают другим приложениям.
+function initActivityPause() {
+  const sync = () => {
+    const idle = document.hidden || !document.hasFocus();
+    document.body.classList.toggle('is-idle', idle);
+  };
+  window.addEventListener('focus', sync);
+  window.addEventListener('blur', sync);
+  document.addEventListener('visibilitychange', sync);
+  sync();
+}
+
+function initSkyVisibility() {
+  const card = $('skyCard');
+  if (!card || typeof IntersectionObserver === 'undefined') return;
+  const io = new IntersectionObserver((entries) => {
+    card.classList.toggle('is-paused', !entries[entries.length - 1].isIntersecting);
+  }, { rootMargin: '80px 0px' });
+  io.observe(card);
 }
 
 /* ---------- sun & moon ---------- */
@@ -1635,12 +1701,15 @@ function initEvents() {
   });
 
   // Pause background animations while the page is scrolling to keep it buttery smooth
-  let scrollIdle;
+  const bodyEl = document.body;
+  let scrollIdle = 0;
   window.addEventListener('scroll', () => {
-    const body = document.body;
-    if (!body.classList.contains('is-scrolling')) body.classList.add('is-scrolling');
+    if (!scrollIdle) bodyEl.classList.add('is-scrolling');
     clearTimeout(scrollIdle);
-    scrollIdle = setTimeout(() => body.classList.remove('is-scrolling'), 140);
+    scrollIdle = setTimeout(() => {
+      scrollIdle = 0;
+      bodyEl.classList.remove('is-scrolling');
+    }, 160);
   }, { passive: true });
 
   let resizeTimer;
@@ -1659,16 +1728,17 @@ async function init() {
   buildBackground();
   initEvents();
   initRadarMap();
+  initSkyVisibility();
+  initActivityPause();
   renderFavorites();
   $('unitToggle').textContent = state.units === 'f' ? '°F' : '°C';
 
   await loadPlace(state.place || DEFAULT_PLACE);
 
   setInterval(() => {
-    if (state.data) {
-      renderCurrent();
-      renderSunMoon();
-    }
+    if (document.hidden || !state.data || document.body.classList.contains('is-idle')) return;
+    renderCurrent();
+    renderSunMoon();
   }, 30000);
 
   setInterval(() => {
