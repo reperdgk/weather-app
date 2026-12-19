@@ -1162,6 +1162,158 @@ function initRadarMap() {
   window.addEventListener('online', refreshRadarFrames);
 }
 
+/* ---------- sun & moon ---------- */
+const SKY_ARC = { cx: 280, cy: 212, r: 190 };
+const MOON_SYNODIC = 29.530588853;
+const DAY_MS = 86400000;
+
+function parseLocalIso(iso) {
+  if (!iso) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(iso);
+  if (!m) return null;
+  return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+}
+
+// Текущее время места в виде «псевдо-UTC»: те же числа, что на местных часах,
+// чтобы сравнивать их с ISO-строками Open-Meteo без смещения.
+function nowInZone(timezone) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone || 'UTC',
+      hourCycle: 'h23',
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+    }).formatToParts(new Date());
+    const get = (type) => Number((parts.find((p) => p.type === type) || {}).value);
+    return Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
+  } catch (e) {
+    return Date.now();
+  }
+}
+
+function clockFromStamp(stamp) {
+  if (stamp === null || stamp === undefined || Number.isNaN(stamp)) return '--:--';
+  const d = new Date(stamp);
+  return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+}
+
+function durationLabel(ms) {
+  if (!Number.isFinite(ms)) return '--';
+  const total = Math.max(0, Math.round(ms / 60000));
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return h ? `${h} ч ${m} мин` : `${m} мин`;
+}
+
+function skyPoint(progress) {
+  const angle = Math.PI * (1 - clamp(progress, 0, 1));
+  return {
+    x: SKY_ARC.cx + SKY_ARC.r * Math.cos(angle),
+    y: SKY_ARC.cy - SKY_ARC.r * Math.sin(angle),
+  };
+}
+
+function moonPhaseInfo(stamp) {
+  const known = Date.UTC(2000, 0, 6, 18, 14); // известное новолуние
+  let age = ((stamp - known) / DAY_MS) % MOON_SYNODIC;
+  if (age < 0) age += MOON_SYNODIC;
+  const phase = age / MOON_SYNODIC;
+  const illumination = Math.round((1 - Math.cos(2 * Math.PI * phase)) / 2 * 100);
+  const emojis = ['🌑', '🌒', '🌓', '🌔', '🌕', '🌖', '🌗', '🌘'];
+  const names = ['новолуние', 'молодая луна', 'первая четверть', 'растущая луна', 'полнолуние', 'убывающая луна', 'последняя четверть', 'старая луна'];
+  const idx = Math.round(phase * 8) % 8;
+  return { emoji: emojis[idx], name: names[idx], illumination };
+}
+
+function renderSunMoon() {
+  const card = $('skyCard');
+  if (!card) return;
+  const data = state.data;
+  if (!data || !data.daily) return;
+
+  const sunrise = (data.daily.sunrise || []).map(parseLocalIso);
+  const sunset = (data.daily.sunset || []).map(parseLocalIso);
+  const now = nowInZone(data.timezone || (state.place && state.place.timezone));
+
+  const todayRise = sunrise[0] !== undefined ? sunrise[0] : null;
+  const todaySet = sunset[0] !== undefined ? sunset[0] : null;
+  const tomorrowRise = sunrise[1] !== undefined ? sunrise[1] : null;
+
+  const dayLength = todayRise !== null && todaySet !== null && todaySet > todayRise
+    ? todaySet - todayRise
+    : null;
+
+  let mode = 'day';
+  let start = null;
+  let end = null;
+
+  if (todayRise !== null && todaySet !== null && now >= todayRise && now < todaySet) {
+    mode = 'day';
+    start = todayRise;
+    end = todaySet;
+  } else if (todaySet !== null && now >= todaySet) {
+    // После заката ждём ближайший рассвет (завтрашний из прогноза).
+    mode = 'night';
+    start = todaySet;
+    end = tomorrowRise !== null && tomorrowRise > todaySet ? tomorrowRise : todaySet + DAY_MS;
+  } else if (todayRise !== null && now < todayRise) {
+    // До рассвета: ночь началась вчерашним закатом.
+    mode = 'night';
+    start = todaySet !== null ? todaySet - DAY_MS : null;
+    end = todayRise;
+  }
+
+  const hasSpan = start !== null && end !== null && end > start;
+  const progress = hasSpan ? clamp((now - start) / (end - start), 0, 1) : 0;
+  const night = mode === 'night';
+  const remaining = end !== null ? end - now : null;
+
+  card.classList.toggle('is-night', night);
+  card.classList.toggle('is-soon', remaining !== null && remaining > 0 && remaining < 3600000);
+
+  $('skyBadge').textContent = hasSpan ? (night ? 'ночь' : 'световой день') : 'нет данных';
+
+  $('skyStartLabel').textContent = night ? 'закат' : 'рассвет';
+  $('skyEndLabel').textContent = night ? 'рассвет' : 'закат';
+  $('skyStartIcon').textContent = night ? '🌇' : '🌅';
+  $('skyEndIcon').textContent = night ? '🌅' : '🌇';
+  $('skyStartTime').textContent = clockFromStamp(start);
+  $('skyEndTime').textContent = clockFromStamp(end);
+
+  $('skyNextLabel').textContent = night ? 'До рассвета' : 'До заката';
+  $('skyCountdown').textContent = remaining !== null ? durationLabel(remaining) : '—';
+
+  const note = $('skyProgressNote');
+  if (hasSpan) {
+    const pct = Math.round(progress * 100);
+    note.textContent = night
+      ? `Луна прошла ${pct}% ночи`
+      : `Солнце прошло ${pct}% дня`;
+  } else {
+    note.textContent = 'Нет данных о времени солнца';
+  }
+
+  $('skyDayLength').textContent = dayLength !== null ? durationLabel(dayLength) : '—';
+
+  const moon = moonPhaseInfo(Date.now());
+  const moonEl = $('skyMoonPhase');
+  moonEl.textContent = `${moon.emoji} ${moon.illumination}%`;
+  moonEl.title = `${moon.name}, освещённость ${moon.illumination}%`;
+
+  const pt = skyPoint(progress);
+  const tr = `translate(${pt.x.toFixed(2)}px, ${pt.y.toFixed(2)}px)`;
+  const sunMarker = $('skySunMarker');
+  const moonMarker = $('skyMoonMarker');
+  if (sunMarker) sunMarker.style.transform = tr;
+  if (moonMarker) moonMarker.style.transform = tr;
+
+  const arc = $('skyArcProgress');
+  if (arc) {
+    arc.style.strokeDashoffset = (100 - progress * 100).toFixed(2);
+    arc.setAttribute('stroke', night ? 'url(#skyArcNight)' : 'url(#skyArcDay)');
+  }
+}
+
 /* ---------- orchestration ---------- */
 function renderAll() {
   renderFavorites();
@@ -1171,6 +1323,7 @@ function renderAll() {
   renderWeekly();
   renderOutfit();
   drawChart();
+  renderSunMoon();
   $('unitToggle').textContent = state.units === 'f' ? '°F' : '°C';
 }
 
@@ -1512,7 +1665,10 @@ async function init() {
   await loadPlace(state.place || DEFAULT_PLACE);
 
   setInterval(() => {
-    if (state.data) renderCurrent();
+    if (state.data) {
+      renderCurrent();
+      renderSunMoon();
+    }
   }, 30000);
 
   setInterval(() => {

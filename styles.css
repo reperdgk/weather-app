@@ -590,6 +590,7 @@ body[data-weather="thunder"] .lightning { animation: flash 7s linear infinite; }
     "hero outfit"
     "hourly hourly"
     "chart chart"
+    "sky sky"
     "radar radar"
     "weekly weekly";
 }
@@ -597,6 +598,7 @@ body[data-weather="thunder"] .lightning { animation: flash 7s linear infinite; }
 .card-outfit { grid-area: outfit; }
 .card-hourly { grid-area: hourly; }
 .card-chart { grid-area: chart; }
+.card-sky { grid-area: sky; }
 .card-radar { grid-area: radar; }
 .card-weekly { grid-area: weekly; }
 
@@ -795,6 +797,147 @@ body[data-weather="thunder"] .lightning { animation: flash 7s linear infinite; }
   z-index: 5;
 }
 .chart-tooltip.show { opacity: 1; }
+
+/* ===== Sun & Moon ===== */
+.card-sky { padding-bottom: 0; }
+.sky-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  gap: 26px;
+  align-items: center;
+  padding: 12px 26px 26px;
+}
+.sky-arc-wrap { min-width: 0; }
+.sky-arc { display: block; width: 100%; height: auto; overflow: visible; }
+
+.sky-stars { opacity: 0; fill: #e6efff; transition: opacity .8s ease; }
+.sky-stars circle { animation: skyTwinkle 3.8s ease-in-out infinite; }
+.sky-stars circle:nth-child(2n) { animation-delay: -1.1s; }
+.sky-stars circle:nth-child(3n) { animation-delay: -2.3s; }
+.card-sky.is-night .sky-stars { opacity: .85; }
+
+.sky-dome-day, .sky-dome-night { transition: opacity .8s ease; }
+.sky-dome-night { opacity: 0; }
+.card-sky.is-night .sky-dome-day { opacity: 0; }
+.card-sky.is-night .sky-dome-night { opacity: 1; }
+
+.sky-horizon { stroke: rgba(255, 255, 255, .18); stroke-width: 1; stroke-dasharray: 2 7; stroke-linecap: round; }
+.sky-arc-base { fill: none; stroke: rgba(255, 255, 255, .2); stroke-width: 3; stroke-linecap: round; }
+.sky-arc-progress {
+  fill: none;
+  stroke-width: 3.6;
+  stroke-linecap: round;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  filter: drop-shadow(0 0 6px rgba(255, 194, 102, .55));
+  transition: stroke-dashoffset 1s ease;
+}
+.card-sky.is-night .sky-arc-progress {
+  filter: drop-shadow(0 0 6px rgba(150, 168, 255, .5));
+}
+.sky-end-dot { fill: rgba(255, 255, 255, .45); }
+.sky-noon-dot { fill: rgba(255, 255, 255, .28); }
+
+.sky-marker { opacity: 0; transition: transform 1s cubic-bezier(.4, .1, .2, 1), opacity .6s ease; }
+.sky-marker-sun { opacity: 1; }
+.card-sky.is-night .sky-marker-sun { opacity: 0; }
+.card-sky.is-night .sky-marker-moon { opacity: 1; }
+.sky-bob { animation: skyBob 6.5s ease-in-out infinite alternate; }
+.sky-sun-rays {
+  stroke: #ffd166;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  opacity: .85;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: skySpin 90s linear infinite;
+}
+
+.sky-ends {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 2px;
+  padding: 0 2%;
+}
+.sky-end { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sky-end-right { text-align: right; }
+.sky-end-copy { display: flex; flex-direction: column; line-height: 1.18; }
+.sky-end-copy small {
+  font-size: .66rem;
+  font-weight: 700;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.sky-end-copy b { font-size: .96rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.sky-end-icon { font-size: 1.05rem; line-height: 1; }
+
+.sky-info { display: grid; gap: 12px; align-content: center; }
+.sky-now {
+  padding: 16px 18px;
+  border-radius: 20px;
+  background: linear-gradient(150deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .04));
+  border: 1px solid rgba(255, 255, 255, .2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18);
+}
+.sky-overline {
+  display: block;
+  font-size: .7rem;
+  font-weight: 700;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.sky-countdown {
+  display: block;
+  margin-top: 6px;
+  font-size: clamp(1.4rem, 2.6vw, 1.9rem);
+  font-weight: 800;
+  letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+  transition: color .3s ease;
+}
+.card-sky.is-soon .sky-countdown { color: #ffb26b; }
+.card-sky.is-night.is-soon .sky-countdown { color: #aebeff; }
+.sky-note { display: block; margin-top: 4px; font-size: .78rem; color: var(--text-faint); }
+
+.sky-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.sky-fact {
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, .09);
+  border: 1px solid rgba(255, 255, 255, .14);
+}
+.sky-fact-label {
+  display: block;
+  font-size: .66rem;
+  font-weight: 700;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.sky-fact-value {
+  display: block;
+  margin-top: 5px;
+  font-size: .95rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes skyTwinkle {
+  0%, 100% { opacity: .28; }
+  50% { opacity: 1; }
+}
+@keyframes skyBob {
+  from { transform: translateY(-2.5px); }
+  to { transform: translateY(3px); }
+}
+@keyframes skySpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
 
 /* ===== Radar ===== */
 .card-radar { padding-bottom: 22px; }
@@ -1024,12 +1167,21 @@ body.light .day-bar { background: rgba(14, 26, 43, .13); }
 body.light .footer a { border-bottom-color: rgba(14, 26, 43, .28); }
 body.light .chart-tabs { background: rgba(255, 255, 255, .45); border-color: rgba(255, 255, 255, .75); }
 body.light .radar-range { background: rgba(14, 26, 43, .18); }
+body.light .sky-arc-base { stroke: rgba(14, 26, 43, .18); }
+body.light .sky-horizon { stroke: rgba(14, 26, 43, .16); }
+body.light .sky-end-dot { fill: rgba(14, 26, 43, .34); }
+body.light .sky-noon-dot { fill: rgba(14, 26, 43, .2); }
+body.light .sky-now {
+  background: linear-gradient(150deg, rgba(255, 255, 255, .72), rgba(255, 255, 255, .42));
+  border-color: rgba(255, 255, 255, .85);
+}
+body.light .sky-fact { background: rgba(255, 255, 255, .52); border-color: rgba(255, 255, 255, .78); }
 
 /* ===== Responsive ===== */
 @media (max-width: 980px) {
   .dashboard {
     grid-template-columns: 1fr;
-    grid-template-areas: "hero" "outfit" "hourly" "chart" "radar" "weekly";
+    grid-template-areas: "hero" "outfit" "hourly" "chart" "sky" "radar" "weekly";
   }
   .hero-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -1051,6 +1203,12 @@ body.light .radar-range { background: rgba(14, 26, 43, .18); }
   .radar-controls { padding: 12px 18px 2px; gap: 10px; }
   .radar-play { width: 38px; height: 38px; font-size: .85rem; }
   .radar-time { min-width: 0; font-size: .72rem; }
+  .sky-layout { grid-template-columns: 1fr; gap: 16px; padding: 10px 18px 22px; }
+  .sky-ends { padding: 0 1%; }
+  .sky-end-icon { display: none; }
+  .sky-countdown { font-size: 1.5rem; }
+  .sky-facts { gap: 8px; }
+  .sky-fact { padding: 11px 12px; }
   .unit-toggle { margin-left: 0; }
   .search { order: 3; flex-basis: 100%; max-width: none; }
   .brand { flex: 1; }
