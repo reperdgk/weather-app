@@ -895,6 +895,8 @@ body[data-weather="thunder"] .lightning { animation: flash 7s linear infinite; }
   color: var(--text-dim);
   white-space: nowrap;
 }
+.radar-time.forecast { color: #9fdcff; }
+body.light .radar-time.forecast { color: #1f6fb8; }
 
 /* Leaflet dark theme tuning */
 .radar-map .leaflet-control-zoom { border: 0; box-shadow: 0 8px 22px rgba(0, 0, 0, .35); }

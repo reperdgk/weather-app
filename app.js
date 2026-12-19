@@ -811,6 +811,9 @@ const RADAR_SOURCES = [
 ];
 const RADAR_COLOR = 2;
 const RADAR_FRAME_MS = 650;
+const RADAR_PAUSE_MS = 1400;
+const RADAR_REFRESH_MS = 5 * 60 * 1000;
+const RADAR_RETRY_MS = 60 * 1000;
 
 const radarState = {
   map: null,
@@ -819,9 +822,12 @@ const radarState = {
   host: '',
   sourceName: '',
   frames: [],
+  pastCount: 0,
   index: 0,
   timer: null,
   ready: false,
+  loading: false,
+  lastFetchAt: 0,
   lastPlaceKey: '',
 };
 
@@ -833,9 +839,12 @@ function radarTileUrl(path) {
   return `${radarState.host}${path}/256/{z}/{x}/{y}/${RADAR_COLOR}/1_1.png`;
 }
 
-function radarFrameLabel(unix) {
-  const d = new Date(unix * 1000);
-  const hm = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+function radarFrameLabel(unix, forecast) {
+  const hm = new Date(unix * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  if (forecast) {
+    const ahead = Math.max(0, Math.round((unix * 1000 - Date.now()) / 60000));
+    return ahead <= 1 ? `${hm} · прогноз` : `${hm} · прогноз +${ahead} мин`;
+  }
   const diff = Math.max(0, Math.round((Date.now() - unix * 1000) / 60000));
   let rel;
   if (diff < 2) rel = 'сейчас';
@@ -848,23 +857,43 @@ function radarFrameLabel(unix) {
   return `${hm} · ${rel}`;
 }
 
-function setRadarPlaying(on) {
-  if (on && radarState.ready && radarState.frames.length > 1 && !radarState.timer) {
-    radarState.timer = setInterval(() => {
-      showRadarFrame(radarState.index + 1);
-    }, RADAR_FRAME_MS);
-  } else if (!on && radarState.timer) {
-    clearInterval(radarState.timer);
-    radarState.timer = null;
-  }
+function renderRadarPlayButton() {
   const playing = !!radarState.timer;
   const btn = $('radarPlay');
-  if (btn) {
-    btn.textContent = playing ? '⏸' : '▶';
-    btn.title = playing ? 'Пауза' : 'Запустить анимацию';
-    btn.setAttribute('aria-label', btn.title);
-    btn.setAttribute('aria-pressed', playing ? 'true' : 'false');
+  if (!btn) return;
+  btn.textContent = playing ? '⏸' : '▶';
+  btn.title = playing ? 'Пауза' : 'Запустить анимацию';
+  btn.setAttribute('aria-label', btn.title);
+  btn.setAttribute('aria-pressed', playing ? 'true' : 'false');
+}
+
+function scheduleRadarTick(delay) {
+  if (radarState.timer) clearTimeout(radarState.timer);
+  radarState.timer = setTimeout(() => {
+    radarState.timer = null;
+    const frames = radarState.frames;
+    if (!radarState.ready || frames.length < 2) {
+      renderRadarPlayButton();
+      return;
+    }
+    const n = frames.length;
+    const next = (radarState.index + 1) % n;
+    showRadarFrame(next);
+    // Короткая пауза на первом прогнозном кадре, последнем кадре и при
+    // переходе от прогноза обратно к самому старому кадру истории.
+    const boundary = next === 0 || next === radarState.pastCount || next === n - 1;
+    scheduleRadarTick(boundary ? RADAR_PAUSE_MS : RADAR_FRAME_MS);
+  }, delay);
+}
+
+function setRadarPlaying(on) {
+  if (on && radarState.ready && radarState.frames.length > 1) {
+    scheduleRadarTick(RADAR_FRAME_MS);
+  } else if (!on) {
+    if (radarState.timer) clearTimeout(radarState.timer);
+    radarState.timer = null;
   }
+  renderRadarPlayButton();
 }
 
 function showRadarFrame(i) {
@@ -873,15 +902,24 @@ function showRadarFrame(i) {
   const n = frames.length;
   radarState.index = ((Math.round(i) % n) + n) % n;
   const frame = frames[radarState.index];
-  if (radarState.layer) radarState.layer.setUrl(radarTileUrl(frame.path));
+  const forecast = radarState.pastCount > 0 && radarState.index >= radarState.pastCount;
+  if (radarState.layer) {
+    const url = radarTileUrl(frame.path);
+    if (radarState.layer._url !== url) radarState.layer.setUrl(url);
+  }
   const range = $('radarRange');
   if (range) range.value = String(radarState.index);
   const timeEl = $('radarTime');
-  if (timeEl) timeEl.textContent = radarFrameLabel(frame.time);
+  if (timeEl) {
+    timeEl.textContent = radarFrameLabel(frame.time, forecast);
+    timeEl.classList.toggle('forecast', forecast);
+  }
 }
 
 function radarFail(message) {
-  radarState.ready = false;
+  // Ошибку показываем только если рабочих данных ещё нет; при неудачном
+  // обновлении оставляем на карте последний успешный кадр.
+  if (radarState.ready) return;
   setRadarPlaying(false);
   const err = $('radarError');
   if (err) {
@@ -910,55 +948,121 @@ async function fetchRadarSource(source) {
       ? json.radar.past.filter((f) => f && f.path && typeof f.time === 'number')
       : [];
     if (!json || !json.host || !past.length) throw new Error(`${source.name}: empty radar data`);
-    return { json, past };
+    const rawNowcast = json.radar && Array.isArray(json.radar.nowcast)
+      ? json.radar.nowcast.filter((f) => f && f.path && typeof f.time === 'number')
+      : [];
+    const lastPast = past[past.length - 1].time;
+    const nowcast = rawNowcast.filter((f) => f.time > lastPast);
+    return { json, past, nowcast };
   } finally {
     if (timeout) clearTimeout(timeout);
   }
 }
 
-async function loadRadarFrames() {
-  let lastErr = null;
-  for (const source of RADAR_SOURCES) {
-    try {
-      const { json, past } = await fetchRadarSource(source);
-      if (!radarState.map) return;
+function applyRadarSource(source, json, past, nowcast) {
+  const map = radarState.map;
+  if (!map) return;
+  const host = String(json.host).replace(/\/$/, '');
+  const frames = past.concat(nowcast);
+  const pastCount = past.length;
 
-      radarState.host = String(json.host).replace(/\/$/, '');
-      radarState.frames = past;
-      radarState.sourceName = source.name;
-      radarState.layer = L.tileLayer(radarTileUrl(past[0].path), {
-        tileSize: 256,
-        opacity: 0.82,
-        zIndex: 5,
-        maxNativeZoom: source.maxNativeZoom,
-        attribution: source.attribution,
-      }).addTo(radarState.map);
-      radarState.ready = true;
+  const wasReady = radarState.ready;
+  const wasPlaying = !!radarState.timer;
+  const prevFrames = radarState.frames;
+  const prevIndex = radarState.index;
+  const prevTs = prevFrames[prevIndex] ? prevFrames[prevIndex].time : null;
+  const wasAtLatest = prevIndex >= Math.max(0, radarState.pastCount - 1);
+  const sourceChanged = !radarState.layer || radarState.host !== host || radarState.sourceName !== source.name;
 
-      const range = $('radarRange');
-      if (range) {
-        range.min = '0';
-        range.max = String(past.length - 1);
-        range.value = '0';
-        range.disabled = false;
-      }
-      const play = $('radarPlay');
-      if (play) play.disabled = past.length < 2;
-      const badge = $('radarBadge');
-      if (badge) badge.textContent = 'за 2 часа';
-
-      const reduced = prefersReducedMotion();
-      const startIdx = reduced ? past.length - 1 : 0;
-      showRadarFrame(startIdx);
-      if (!reduced && past.length > 1) setRadarPlaying(true);
-      return;
-    } catch (err) {
-      lastErr = err;
-      console.warn(`Radar source failed: ${source.name}`, err);
-    }
+  // При обновлении: если идёт анимация или пользователь был на «сейчас»,
+  // остаёмся на самом свежем наблюдении; если открыт старый кадр — держим его.
+  let idx;
+  if (!wasReady || wasPlaying || wasAtLatest) {
+    idx = pastCount - 1;
+  } else {
+    const found = prevTs == null ? -1 : frames.findIndex((f) => f.time === prevTs);
+    idx = found >= 0 ? found : pastCount - 1;
   }
-  console.error(lastErr);
-  radarFail('Не удалось загрузить данные радара. Попробуйте позже.');
+
+  if (radarState.timer) {
+    clearTimeout(radarState.timer);
+    radarState.timer = null;
+  }
+
+  radarState.host = host;
+  radarState.sourceName = source.name;
+  radarState.frames = frames;
+  radarState.pastCount = pastCount;
+  radarState.ready = true;
+
+  if (sourceChanged) {
+    if (radarState.layer) map.removeLayer(radarState.layer);
+    radarState.layer = L.tileLayer(radarTileUrl(frames[idx].path), {
+      tileSize: 256,
+      opacity: 0.82,
+      zIndex: 5,
+      maxNativeZoom: source.maxNativeZoom,
+      attribution: source.attribution,
+    }).addTo(map);
+  }
+
+  const err = $('radarError');
+  if (err) err.hidden = true;
+  const range = $('radarRange');
+  if (range) {
+    range.min = '0';
+    range.max = String(frames.length - 1);
+    range.disabled = frames.length < 2;
+  }
+  const play = $('radarPlay');
+  if (play) play.disabled = frames.length < 2;
+  const badge = $('radarBadge');
+  if (badge) badge.textContent = nowcast.length ? '2 ч + прогноз' : 'за 2 часа';
+
+  showRadarFrame(idx);
+
+  if (!wasReady) {
+    // Сразу показываем самый свежий кадр, а анимацию (история → прогноз)
+    // запускаем только при отсутствии reduced-motion.
+    if (!prefersReducedMotion() && frames.length > 1) setRadarPlaying(true);
+    else renderRadarPlayButton();
+  } else if (wasPlaying) {
+    setRadarPlaying(true);
+  } else {
+    renderRadarPlayButton();
+  }
+}
+
+async function loadRadarFrames() {
+  if (radarState.loading) return;
+  radarState.loading = true;
+  radarState.lastFetchAt = Date.now();
+  let lastErr = null;
+  try {
+    for (const source of RADAR_SOURCES) {
+      try {
+        const { json, past, nowcast } = await fetchRadarSource(source);
+        if (!radarState.map) return;
+        applyRadarSource(source, json, past, nowcast);
+        return;
+      } catch (err) {
+        lastErr = err;
+        console.warn(`Radar source failed: ${source.name}`, err);
+      }
+    }
+    console.error(lastErr);
+    radarFail('Не удалось загрузить данные радара. Попробуйте позже.');
+  } finally {
+    radarState.loading = false;
+  }
+}
+
+function refreshRadarFrames() {
+  if (radarState.loading) return;
+  const elapsed = Date.now() - radarState.lastFetchAt;
+  const wait = radarState.ready ? RADAR_REFRESH_MS : RADAR_RETRY_MS;
+  if (elapsed < wait) return;
+  loadRadarFrames();
 }
 
 function setRadarPlace(place) {
@@ -992,10 +1096,11 @@ function initRadarMap() {
       maxZoom: 11,
       zoomControl: true,
       scrollWheelZoom: false,
-      attributionControl: true,
+      attributionControl: false,
       zoomAnimation: !prefersReducedMotion(),
       fadeAnimation: !prefersReducedMotion(),
     });
+    L.control.attribution({ prefix: false }).addTo(radarState.map);
     // Esri World Dark Gray Canvas — тёмная подложка без API-ключа
     // (CartoDB Dark Matter теперь отдаёт плитки только с ключом).
     L.tileLayer('https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
@@ -1015,6 +1120,26 @@ function initRadarMap() {
       fillOpacity: 1,
       opacity: 0.95,
     }).addTo(radarState.map);
+
+    // Контейнер карты может менять размер (адаптивная вёрстка, скроллбар,
+    // загрузка шрифтов) без события window.resize — следим за ним напрямую,
+    // иначе плитки Leaflet остаются от старого размера и «съезжают».
+    if (typeof ResizeObserver !== 'undefined') {
+      let resizeRaf = 0;
+      const ro = new ResizeObserver(() => {
+        if (resizeRaf) cancelAnimationFrame(resizeRaf);
+        resizeRaf = requestAnimationFrame(() => {
+          resizeRaf = 0;
+          if (radarState.map) radarState.map.invalidateSize({ pan: false });
+        });
+      });
+      ro.observe(el);
+    }
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => {
+        if (radarState.map) radarState.map.invalidateSize({ pan: false });
+      });
+    }
   } catch (err) {
     console.error(err);
     radarFail('Не удалось инициализировать карту.');
@@ -1028,6 +1153,13 @@ function initRadarMap() {
   });
 
   loadRadarFrames();
+  // Метаданные радара обновляем каждые 5 минут (и сразу при возврате на
+  // вкладку), чтобы карта не «застывала» на кадрах двухчасовой давности.
+  setInterval(refreshRadarFrames, 60 * 1000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refreshRadarFrames();
+  });
+  window.addEventListener('online', refreshRadarFrames);
 }
 
 /* ---------- orchestration ---------- */
