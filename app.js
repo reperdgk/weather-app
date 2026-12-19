@@ -1,0 +1,873 @@
+/* ===== WeatherApp — core ===== */
+'use strict';
+
+const API = {
+  forecast: 'https://api.open-meteo.com/v1/forecast',
+  geocode: 'https://geocoding-api.open-meteo.com/v1/search',
+};
+
+const DEFAULT_PLACE = {
+  name: 'Наро-Фоминск',
+  admin1: 'Московская область',
+  country: 'Россия',
+  latitude: 55.3875,
+  longitude: 36.7333,
+  timezone: 'Europe/Moscow',
+};
+
+const STORE_KEY = 'weatherapp.state.v1';
+
+const WMO = {
+  0:  ['Ясно', '☀️', '🌙'],
+  1:  ['Преимущественно ясно', '🌤️', '🌙'],
+  2:  ['Переменная облачность', '⛅', '☁️'],
+  3:  ['Пасмурно', '☁️', '☁️'],
+  45: ['Туман', '🌫️', '🌫️'],
+  48: ['Изморозь и туман', '🌫️', '🌫️'],
+  51: ['Слабая морось', '🌦️', '🌧️'],
+  53: ['Морось', '🌦️', '🌧️'],
+  55: ['Сильная морось', '🌧️', '🌧️'],
+  56: ['Ледяная морось', '🌧️', '🌧️'],
+  57: ['Сильная ледяная морось', '🌧️', '🌧️'],
+  61: ['Небольшой дождь', '🌦️', '🌧️'],
+  63: ['Дождь', '🌧️', '🌧️'],
+  65: ['Сильный дождь', '🌧️', '🌧️'],
+  66: ['Ледяной дождь', '🌧️', '🌧️'],
+  67: ['Сильный ледяной дождь', '🌧️', '🌧️'],
+  71: ['Небольшой снег', '🌨️', '🌨️'],
+  73: ['Снег', '🌨️', '🌨️'],
+  75: ['Сильный снег', '❄️', '❄️'],
+  77: ['Снежная крупа', '❄️', '❄️'],
+  80: ['Небольшой ливень', '🌦️', '🌧️'],
+  81: ['Ливень', '🌧️', '🌧️'],
+  82: ['Сильный ливень', '⛈️', '⛈️'],
+  85: ['Снегопад', '🌨️', '🌨️'],
+  86: ['Сильный снегопад', '❄️', '❄️'],
+  95: ['Гроза', '⛈️', '⛈️'],
+  96: ['Гроза с градом', '⛈️', '⛈️'],
+  99: ['Сильная гроза с градом', '⛈️', '⛈️'],
+};
+
+const state = {
+  place: null,
+  data: null,
+  units: 'c',
+  range: 24,
+  suggestions: [],
+  activeSuggestion: -1,
+  lastUpdated: null,
+};
+
+/* ---------- utils ---------- */
+const $ = (id) => document.getElementById(id);
+const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (saved.place && typeof saved.place.latitude === 'number') state.place = saved.place;
+    if (saved.units === 'f') state.units = 'f';
+  } catch (e) { /* ignore */ }
+}
+
+function saveState() {
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify({ place: state.place, units: state.units }));
+  } catch (e) { /* ignore */ }
+}
+
+function fmtTemp(celsius, withDegree = false) {
+  if (celsius === null || celsius === undefined || Number.isNaN(celsius)) return '--';
+  const v = state.units === 'f' ? celsius * 9 / 5 + 32 : celsius;
+  return Math.round(v) + (withDegree ? '°' : '');
+}
+
+function fmtHour(iso) {
+  const d = new Date(iso);
+  return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+}
+
+function dayName(date, index) {
+  if (index === 0) return 'Сегодня';
+  if (index === 1) return 'Завтра';
+  return new Date(date + 'T12:00:00').toLocaleDateString('ru-RU', { weekday: 'long' });
+}
+
+function dayShort(date) {
+  return new Date(date + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
+}
+
+function compass(deg) {
+  const dirs = ['С', 'СВ', 'В', 'ЮВ', 'Ю', 'ЮЗ', 'З', 'СЗ'];
+  return dirs[Math.round(((deg % 360) / 45)) % 8];
+}
+
+function iconFor(code, isDay) {
+  const row = WMO[code] || WMO[3];
+  return isDay ? row[1] : row[2];
+}
+
+function descFor(code) {
+  return (WMO[code] || WMO[3])[0];
+}
+
+function sceneFor(code, isDay) {
+  if (code >= 95) return 'thunder';
+  if ([71, 73, 75, 77, 85, 86].includes(code)) return 'snow';
+  if ([45, 48].includes(code)) return 'fog';
+  if ([51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82].includes(code)) return 'rain';
+  if (code === 0 || code === 1) return isDay ? 'clear-day' : 'clear-night';
+  return isDay ? 'cloudy-day' : 'cloudy-night';
+}
+
+function isLightScene(scene) {
+  return scene === 'clear-day' || scene === 'cloudy-day' || scene === 'snow' || scene === 'fog';
+}
+
+function showToast(msg) {
+  let el = document.querySelector('.toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'toast';
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  requestAnimationFrame(() => el.classList.add('show'));
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.remove('show'), 3200);
+}
+
+/* ---------- background ---------- */
+function buildBackground() {
+  const clouds = $('clouds');
+  const rain = $('rain');
+  const snow = $('snow');
+
+  if (!clouds.dataset.built) {
+    const cloudSpecs = [
+      { top: '6%', w: 220, h: 90, dur: 70, delay: -10, op: .8 },
+      { top: '18%', w: 300, h: 110, dur: 95, delay: -40, op: .65 },
+      { top: '30%', w: 170, h: 70, dur: 58, delay: -22, op: .75 },
+      { top: '2%', w: 360, h: 130, dur: 120, delay: -70, op: .5 },
+      { top: '42%', w: 200, h: 80, dur: 84, delay: -55, op: .45 },
+    ];
+    clouds.innerHTML = cloudSpecs.map((c) => (
+      `<span class="cloud" style="top:${c.top};width:${c.w}px;height:${c.h}px;opacity:${c.op};animation-duration:${c.dur}s;animation-delay:${c.delay}s"></span>`
+    )).join('');
+
+    let rainHtml = '';
+    for (let i = 0; i < 50; i++) {
+      const left = (Math.random() * 100).toFixed(2);
+      const dur = (0.45 + Math.random() * 0.5).toFixed(2);
+      const delay = (Math.random() * 3).toFixed(2);
+      const h = (60 + Math.random() * 60).toFixed(0);
+      rainHtml += `<span class="drop" style="left:${left}%;height:${h}px;animation-duration:${dur}s;animation-delay:-${delay}s"></span>`;
+    }
+    rain.innerHTML = rainHtml;
+
+    let snowHtml = '';
+    for (let i = 0; i < 40; i++) {
+      const left = (Math.random() * 100).toFixed(2);
+      const size = (2 + Math.random() * 4).toFixed(1);
+      const dur = (7 + Math.random() * 9).toFixed(1);
+      const delay = (Math.random() * 12).toFixed(1);
+      const op = (0.45 + Math.random() * 0.5).toFixed(2);
+      snowHtml += `<span class="flake" style="left:${left}%;width:${size}px;height:${size}px;opacity:${op};animation-duration:${dur}s;animation-delay:-${delay}s"></span>`;
+    }
+    snow.innerHTML = snowHtml;
+
+    clouds.dataset.built = '1';
+  }
+}
+
+function applyScene(scene) {
+  document.body.dataset.weather = scene;
+  document.body.classList.toggle('light', isLightScene(scene));
+}
+
+/* ---------- network ---------- */
+async function geocode(query) {
+  const url = new URL(API.geocode);
+  url.searchParams.set('name', query);
+  url.searchParams.set('count', '8');
+  url.searchParams.set('language', 'ru');
+  url.searchParams.set('format', 'json');
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('geocode failed');
+  const json = await res.json();
+  return (json.results || []).map((r) => ({
+    name: r.name,
+    admin1: r.admin1 || '',
+    country: r.country || '',
+    latitude: r.latitude,
+    longitude: r.longitude,
+    timezone: r.timezone || 'auto',
+    population: r.population || 0,
+  }));
+}
+
+async function fetchWeather(place) {
+  const url = new URL(API.forecast);
+  url.searchParams.set('latitude', place.latitude);
+  url.searchParams.set('longitude', place.longitude);
+  url.searchParams.set('timezone', 'auto');
+  url.searchParams.set('forecast_days', '7');
+  url.searchParams.set('wind_speed_unit', 'ms');
+  url.searchParams.set('current', [
+    'temperature_2m', 'relative_humidity_2m', 'apparent_temperature', 'is_day',
+    'precipitation', 'weather_code', 'cloud_cover', 'pressure_msl',
+    'wind_speed_10m', 'wind_direction_10m', 'wind_gusts_10m',
+  ].join(','));
+  url.searchParams.set('hourly', [
+    'temperature_2m', 'apparent_temperature', 'weather_code',
+    'precipitation_probability', 'is_day', 'wind_speed_10m',
+  ].join(','));
+  url.searchParams.set('daily', [
+    'weather_code', 'temperature_2m_max', 'temperature_2m_min',
+    'apparent_temperature_max', 'sunrise', 'sunset',
+    'precipitation_sum', 'precipitation_probability_max',
+    'wind_speed_10m_max', 'uv_index_max',
+  ].join(','));
+
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('weather failed');
+  return res.json();
+}
+
+/* ---------- render: current ---------- */
+function localTimeString(timezone) {
+  try {
+    return new Intl.DateTimeFormat('ru-RU', {
+      hour: '2-digit', minute: '2-digit', timeZone: timezone,
+    }).format(new Date());
+  } catch (e) {
+    return new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  }
+}
+
+function renderCurrent() {
+  const { data, place } = state;
+  if (!data || !place) return;
+
+  const cur = data.current;
+  const daily = data.daily;
+  const scene = sceneFor(cur.weather_code, cur.is_day === 1);
+  applyScene(scene);
+
+  $('locationName').textContent = place.name;
+  const sub = [place.admin1, place.country].filter(Boolean).join(', ');
+  $('locationSub').textContent = sub || 'Локация';
+  $('localTime').textContent = localTimeString(data.timezone || place.timezone);
+
+  $('currentTemp').textContent = fmtTemp(cur.temperature_2m);
+  $('heroIcon').textContent = iconFor(cur.weather_code, cur.is_day === 1);
+  $('weatherDesc').textContent = descFor(cur.weather_code);
+  $('feelsLike').textContent = fmtTemp(cur.apparent_temperature, true);
+  $('tempRange').textContent = `${fmtTemp(daily.temperature_2m_max[0], true)} / ${fmtTemp(daily.temperature_2m_min[0], true)}`;
+
+  $('windValue').textContent = `${Math.round(cur.wind_speed_10m)} м/с`;
+  $('windDir').textContent = `${compass(cur.wind_direction_10m)} · порывы ${Math.round(cur.wind_gusts_10m)} м/с`;
+
+  const h = cur.relative_humidity_2m;
+  $('humidityValue').textContent = `${h}%`;
+  $('humidityExtra').textContent = h < 30 ? 'сухо' : h > 75 ? 'влажно' : 'комфортно';
+
+  const pop = daily.precipitation_probability_max[0];
+  $('precipValue').textContent = `${(cur.precipitation || 0).toFixed(1)} мм`;
+  $('precipExtra').textContent = pop === null || pop === undefined ? '—' : `вероятность ${pop}%`;
+
+  $('pressureValue').textContent = Math.round(cur.pressure_msl);
+
+  $('updatedAt').textContent = 'Обновлено: ' + new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  state.lastUpdated = Date.now();
+}
+
+/* ---------- render: hourly ---------- */
+function currentHourIndex(data) {
+  const hourStart = (data.current.time || '').slice(0, 13) + ':00';
+  const idx = data.hourly.time.indexOf(hourStart);
+  if (idx >= 0) return idx;
+  const now = Date.now();
+  let best = 0;
+  for (let i = 0; i < data.hourly.time.length; i++) {
+    if (new Date(data.hourly.time[i]).getTime() >= now - 3600e3) { best = i; break; }
+  }
+  return best;
+}
+
+function renderHourly() {
+  const data = state.data;
+  if (!data) return;
+  const start = currentHourIndex(data);
+  const items = [];
+  for (let i = start; i < Math.min(start + 24, data.hourly.time.length); i++) {
+    items.push(i);
+  }
+
+  $('hourlyScroll').innerHTML = items.map((i, n) => {
+    const t = data.hourly.time[i];
+    const isNow = n === 0;
+    const temp = fmtTemp(isNow ? data.current.temperature_2m : data.hourly.temperature_2m[i], true);
+    const code = isNow ? data.current.weather_code : data.hourly.weather_code[i];
+    const isDay = isNow ? data.current.is_day === 1 : data.hourly.is_day[i] === 1;
+    const pop = data.hourly.precipitation_probability[i];
+    const label = isNow ? 'Сейчас' : fmtHour(t);
+    const popText = pop && pop >= 15 ? `💧 ${pop}%` : '';
+    return `<div class="hour${isNow ? ' now' : ''}">
+      <span class="hour-time">${label}</span>
+      <span class="hour-ico">${iconFor(code, isDay)}</span>
+      <span class="hour-temp">${temp}</span>
+      <span class="hour-pop">${popText}</span>
+    </div>`;
+  }).join('');
+}
+
+/* ---------- render: weekly ---------- */
+function renderWeekly() {
+  const data = state.data;
+  if (!data) return;
+  const d = data.daily;
+  const n = d.time.length;
+  let weekMin = Infinity;
+  let weekMax = -Infinity;
+  for (let i = 0; i < n; i++) {
+    weekMin = Math.min(weekMin, d.temperature_2m_min[i]);
+    weekMax = Math.max(weekMax, d.temperature_2m_max[i]);
+  }
+  const span = Math.max(1, weekMax - weekMin);
+
+  $('weeklyList').innerHTML = d.time.map((date, i) => {
+    const max = d.temperature_2m_max[i];
+    const min = d.temperature_2m_min[i];
+    const left = ((min - weekMin) / span) * 100;
+    const right = 100 - ((max - weekMin) / span) * 100;
+    const pop = d.precipitation_probability_max[i];
+    const code = d.weather_code[i];
+    return `<div class="day-row${i === 0 ? ' today' : ''}">
+      <div>
+        <div class="day-name">${dayName(date, i)}</div>
+        <div class="day-date">${dayShort(date)}</div>
+      </div>
+      <div class="day-ico">${iconFor(code, true)}</div>
+      <div class="day-bar"><span style="left:${clamp(left, 0, 100)}%;right:${clamp(right, 0, 100)}%"></span></div>
+      <div class="day-temps">
+        <span class="day-max">${fmtTemp(max, true)}</span>
+        <span class="day-min">${fmtTemp(min, true)}</span>
+      </div>
+    </div>`;
+  }).join('');
+
+  const pops = d.precipitation_probability_max.filter((v) => typeof v === 'number');
+  const weekPop = pops.length ? Math.max(...pops) : 0;
+  $('weeklyBadge').textContent = weekPop >= 40 ? `осадки до ${weekPop}%` : 'сухая неделя';
+}
+
+/* ---------- render: outfit ---------- */
+function renderOutfit() {
+  const data = state.data;
+  if (!data) return;
+  const cur = data.current;
+  const feels = cur.apparent_temperature;
+  const pop = data.daily.precipitation_probability_max[0] || 0;
+  const wind = cur.wind_speed_10m;
+  const uv = data.daily.uv_index_max[0] || 0;
+  const rainy = [51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99].includes(cur.weather_code);
+  const snowy = [71, 73, 75, 77, 85, 86].includes(cur.weather_code);
+
+  let emoji = '🧥';
+  let title = '';
+  let text = '';
+  const extras = [];
+
+  if (feels <= -15) {
+    emoji = '🧊';
+    title = 'Арктический режим';
+    text = 'Очень холодно. Многослойная одежда обязательна: термобельё, пуховик, тёплые штаны и непродуваемая обувь.';
+    extras.push('Пуховик', 'Термобельё', 'Шапка и шарф', 'Перчатки');
+  } else if (feels <= -5) {
+    emoji = '🧥';
+    title = 'Зимний комплект';
+    text = 'Морозно. Наденьте зимнюю куртку, свитер и утеплённые ботинки, не забудьте шапку и перчатки.';
+    extras.push('Зимняя куртка', 'Свитер', 'Шапка', 'Перчатки');
+  } else if (feels <= 3) {
+    emoji = '🧣';
+    title = 'Около нуля';
+    text = 'Прохладно. Пальто или утеплённая куртка, шарф и закрытая обувь сделают прогулку комфортной.';
+    extras.push('Пальто', 'Шарф', 'Ботинки');
+  } else if (feels <= 10) {
+    emoji = '🧥';
+    title = 'Демисезон';
+    text = 'Свежо. Хорошо подойдёт куртка или тренч, лёгкий свитер и джинсы.';
+    extras.push('Куртка', 'Свитер', 'Джинсы');
+  } else if (feels <= 16) {
+    emoji = '🧶';
+    title = 'Лёгкая куртка';
+    text = 'Умеренно. Худи или кардиган плюс ветровка — оптимальный выбор на день.';
+    extras.push('Худи', 'Ветровка', 'Кроссовки');
+  } else if (feels <= 22) {
+    emoji = '👕';
+    title = 'Комфортная погода';
+    text = 'Тепло и приятно. Футболка или лонгслив, лёгкие брюки — и можно гулять подольше.';
+    extras.push('Футболка', 'Лёгкие брюки');
+  } else if (feels <= 28) {
+    emoji = '😎';
+    title = 'Летний образ';
+    text = 'Жарко. Выбирайте дышащие ткани, светлые цвета и не забывайте про воду.';
+    extras.push('Футболка', 'Шорты', 'Панама');
+  } else {
+    emoji = '🩳';
+    title = 'Пекло';
+    text = 'Очень жарко. Минимум слоёв, свободный крой и головной убор. Лучше быть в тени с 12 до 16 часов.';
+    extras.push('Шорты', 'Сандалии', 'Головной убор', 'Вода');
+  }
+
+  if (rainy || pop >= 55) extras.push('Зонт');
+  if (snowy) extras.push('Тёплая обувь');
+  if (wind >= 8) extras.push('Ветрозащита');
+  if (uv >= 6 && cur.is_day === 1) extras.push('Солнцезащитные очки');
+
+  if (rainy) text += ' Возьмите зонт или дождевик.';
+  else if (pop >= 40) text += ' Возможны осадки — зонт не помешает.';
+  if (wind >= 10) text += ' Сильный ветер: выбирайте вещи поплотнее.';
+
+  $('outfitEmoji').textContent = emoji;
+  $('outfitTitle').textContent = title;
+  $('outfitText').textContent = text;
+  $('outfitBadge').textContent = `ощущается ${fmtTemp(feels, true)}`;
+  $('outfitList').innerHTML = extras.map((e) => `<li>${e}</li>`).join('');
+}
+
+/* ---------- chart ---------- */
+const chartState = { pts: [], xs: [], hover: -1, w: 0, h: 0, dpr: 1 };
+
+function chartSeries() {
+  const data = state.data;
+  if (!data) return [];
+  const start = currentHourIndex(data);
+  const total = data.hourly.time.length - start;
+  const count = state.range === 24 ? Math.min(24, total) : Math.min(168, total);
+  const pts = [];
+  for (let i = 0; i < count; i++) {
+    const idx = start + i;
+    const c = i === 0 ? data.current.temperature_2m : data.hourly.temperature_2m[idx];
+    pts.push({
+      v: state.units === 'f' ? c * 9 / 5 + 32 : c,
+      t: data.hourly.time[idx],
+      code: data.hourly.weather_code[idx],
+      isDay: data.hourly.is_day[idx] === 1,
+    });
+  }
+  return pts;
+}
+
+function chartLabel(iso, index, range) {
+  if (index === 0) return 'Сейчас';
+  const d = new Date(iso);
+  if (range === 24) {
+    return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  }
+  return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
+}
+
+function drawChart() {
+  const canvas = $('tempChart');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const rect = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(280, rect.width);
+  const h = 220;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const pts = chartSeries();
+  chartState.pts = pts;
+  if (!pts.length) return;
+
+  const pad = { l: 40, r: 18, t: 26, b: 30 };
+  const innerW = w - pad.l - pad.r;
+  const innerH = h - pad.t - pad.b;
+
+  let min = Math.min(...pts.map((p) => p.v));
+  let max = Math.max(...pts.map((p) => p.v));
+  if (max - min < 2) { max += 1; min -= 1; }
+  const padY = (max - min) * 0.18;
+  min -= padY;
+  max += padY;
+
+  const xFor = (i) => pad.l + (pts.length === 1 ? innerW / 2 : (i / (pts.length - 1)) * innerW);
+  const yFor = (v) => pad.t + innerH - ((v - min) / (max - min)) * innerH;
+  chartState.xs = pts.map((_, i) => xFor(i));
+  chartState.pad = pad;
+
+  const light = document.body.classList.contains('light');
+  const gridColor = light ? 'rgba(14,26,43,.12)' : 'rgba(255,255,255,.13)';
+  const labelColor = light ? 'rgba(14,26,43,.55)' : 'rgba(244,247,255,.5)';
+
+  // grid + y labels
+  ctx.font = '600 11px Manrope, sans-serif';
+  ctx.textBaseline = 'middle';
+  const rows = 3;
+  for (let r = 0; r <= rows; r++) {
+    const v = min + ((max - min) * r) / rows;
+    const y = yFor(v);
+    ctx.strokeStyle = gridColor;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pad.l, y);
+    ctx.lineTo(w - pad.r, y);
+    ctx.stroke();
+    ctx.fillStyle = labelColor;
+    ctx.textAlign = 'right';
+    ctx.fillText(Math.round(v) + '°', pad.l - 8, y);
+  }
+
+  // x labels
+  ctx.textAlign = 'center';
+  ctx.fillStyle = labelColor;
+  const step = state.range === 24 ? 4 : 24;
+  let lastLabelX = -Infinity;
+  pts.forEach((p, i) => {
+    let show;
+    if (state.range === 24) {
+      show = i === 0 || i % step === 0 || (i === pts.length - 1 && i % step >= 2);
+    } else {
+      show = i === 0 || new Date(p.t).getHours() === 0;
+    }
+    if (!show) return;
+    const lx = xFor(i);
+    if (lx - lastLabelX < 66) return;
+    lastLabelX = lx;
+    ctx.fillText(chartLabel(p.t, i, state.range), lx, h - 12);
+  });
+
+  // smooth path
+  const path = new Path2D();
+  path.moveTo(xFor(0), yFor(pts[0].v));
+  for (let i = 1; i < pts.length; i++) {
+    const x0 = xFor(i - 1);
+    const y0 = yFor(pts[i - 1].v);
+    const x1 = xFor(i);
+    const y1 = yFor(pts[i].v);
+    const cx = (x0 + x1) / 2;
+    path.bezierCurveTo(cx, y0, cx, y1, x1, y1);
+  }
+
+  // area fill
+  const area = new Path2D(path);
+  area.lineTo(xFor(pts.length - 1), pad.t + innerH);
+  area.lineTo(xFor(0), pad.t + innerH);
+  area.closePath();
+  const fillGrad = ctx.createLinearGradient(0, pad.t, 0, pad.t + innerH);
+  fillGrad.addColorStop(0, 'rgba(120,200,255,.42)');
+  fillGrad.addColorStop(0.6, 'rgba(120,200,255,.12)');
+  fillGrad.addColorStop(1, 'rgba(120,200,255,0)');
+  ctx.fillStyle = fillGrad;
+  ctx.fill(area);
+
+  // line
+  const lineGrad = ctx.createLinearGradient(pad.l, 0, w - pad.r, 0);
+  lineGrad.addColorStop(0, '#6ec1ff');
+  lineGrad.addColorStop(0.55, '#9ad9ff');
+  lineGrad.addColorStop(1, '#ffd166');
+  ctx.strokeStyle = lineGrad;
+  ctx.lineWidth = 3;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.shadowColor = 'rgba(110,193,255,.5)';
+  ctx.shadowBlur = 12;
+  ctx.stroke(path);
+  ctx.shadowBlur = 0;
+
+  // points
+  pts.forEach((p, i) => {
+    const x = xFor(i);
+    const y = yFor(p.v);
+    const active = i === chartState.hover;
+    ctx.beginPath();
+    ctx.arc(x, y, active ? 6 : 3, 0, Math.PI * 2);
+    ctx.fillStyle = active ? '#ffffff' : 'rgba(255,255,255,.85)';
+    ctx.fill();
+    if (active) {
+      ctx.beginPath();
+      ctx.arc(x, y, 11, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(110,193,255,.22)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(x, pad.t);
+      ctx.lineTo(x, pad.t + innerH);
+      ctx.strokeStyle = 'rgba(110,193,255,.45)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  });
+
+  // hover guide label
+  if (chartState.hover >= 0 && pts[chartState.hover]) {
+    const p = pts[chartState.hover];
+    const label = `${chartLabel(p.t, chartState.hover, state.range)} · ${Math.round(p.v)}°`;
+    ctx.font = '700 12px Manrope, sans-serif';
+    const tw = ctx.measureText(label).width + 20;
+    const tx = clamp(xFor(chartState.hover), pad.l + tw / 2, w - pad.r - tw / 2);
+    const ty = 12;
+    ctx.fillStyle = light ? 'rgba(255,255,255,.92)' : 'rgba(10,16,30,.88)';
+    ctx.beginPath();
+    ctx.roundRect ? ctx.roundRect(tx - tw / 2, ty - 10, tw, 24, 12) : ctx.rect(tx - tw / 2, ty - 10, tw, 24);
+    ctx.fill();
+    ctx.fillStyle = light ? '#0e1a2b' : '#eef4ff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, tx, ty + 2);
+  }
+}
+
+/* ---------- orchestration ---------- */
+function renderAll() {
+  renderCurrent();
+  renderHourly();
+  renderWeekly();
+  renderOutfit();
+  drawChart();
+  $('unitToggle').textContent = state.units === 'f' ? '°F' : '°C';
+}
+
+async function loadPlace(place) {
+  const app = document.querySelector('.app');
+  app.classList.add('loading');
+  try {
+    const data = await fetchWeather(place);
+    state.place = place;
+    state.data = data;
+    saveState();
+    renderAll();
+  } catch (err) {
+    console.error(err);
+    showToast('Не удалось загрузить погоду. Проверьте соединение.');
+  } finally {
+    app.classList.remove('loading');
+  }
+}
+
+/* ---------- search ---------- */
+const TRANSLIT = {
+  а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i',
+  й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't',
+  у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y',
+  ь: '', э: 'e', ю: 'yu', я: 'ya',
+};
+
+function translit(str) {
+  return str.split('').map((ch) => {
+    const low = ch.toLowerCase();
+    const mapped = TRANSLIT[low];
+    if (mapped === undefined) return ch;
+    return ch === low ? mapped : mapped.charAt(0).toUpperCase() + mapped.slice(1);
+  }).join('');
+}
+
+function renderSuggestions(list) {
+  const box = $('suggestions');
+  state.suggestions = list;
+  state.activeSuggestion = -1;
+  if (!list.length) {
+    box.classList.remove('open');
+    box.innerHTML = '';
+    return;
+  }
+  box.innerHTML = list.map((p, i) => `
+    <li data-i="${i}">
+      <span class="sug-name">${p.name}</span>
+      <span class="sug-region">${[p.admin1, p.country].filter(Boolean).join(', ')}</span>
+    </li>`).join('');
+  box.classList.add('open');
+}
+
+async function handleSearch(query) {
+  const q = query.trim();
+  if (q.length < 2) return;
+  try {
+    let results = await geocode(q);
+    if (!results.length && /[а-яё]/i.test(q)) {
+      results = await geocode(translit(q));
+    }
+    if (!results.length) {
+      showToast('Город не найден. Попробуйте другое название.');
+      renderSuggestions([]);
+      return;
+    }
+    renderSuggestions(results);
+  } catch (err) {
+    console.error(err);
+    showToast('Ошибка поиска. Проверьте соединение.');
+  }
+}
+
+/* ---------- events ---------- */
+function selectPlace(place) {
+  $('suggestions').classList.remove('open');
+  const input = $('searchInput');
+  input.value = '';
+  input.blur();
+  loadPlace(place);
+}
+
+function moveSuggestion(dir) {
+  if (!state.suggestions.length) return;
+  const box = $('suggestions');
+  const items = Array.from(box.children);
+  state.activeSuggestion = (state.activeSuggestion + dir + items.length) % items.length;
+  items.forEach((el, i) => el.classList.toggle('active', i === state.activeSuggestion));
+  const el = items[state.activeSuggestion];
+  if (el) el.scrollIntoView({ block: 'nearest' });
+}
+
+async function submitSearch() {
+  const input = $('searchInput');
+  const q = input.value.trim();
+  if (!q) return;
+
+  if (state.activeSuggestion >= 0 && state.suggestions[state.activeSuggestion]) {
+    selectPlace(state.suggestions[state.activeSuggestion]);
+    return;
+  }
+  if (state.suggestions.length === 1) {
+    selectPlace(state.suggestions[0]);
+    return;
+  }
+
+  try {
+    let results = await geocode(q);
+    if (!results.length && /[а-яё]/i.test(q)) results = await geocode(translit(q));
+    if (!results.length) {
+      showToast('Город не найден. Попробуйте другое название.');
+      return;
+    }
+    if (results.length === 1) {
+      selectPlace(results[0]);
+    } else {
+      renderSuggestions(results);
+    }
+  } catch (err) {
+    console.error(err);
+    showToast('Ошибка поиска. Проверьте соединение.');
+  }
+}
+
+function initEvents() {
+  const input = $('searchInput');
+  const form = $('searchForm');
+  const box = $('suggestions');
+  let debounce;
+
+  input.addEventListener('input', () => {
+    clearTimeout(debounce);
+    const q = input.value.trim();
+    if (q.length < 2) { renderSuggestions([]); return; }
+    debounce = setTimeout(() => handleSearch(q), 350);
+  });
+
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); moveSuggestion(1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); moveSuggestion(-1); }
+    else if (e.key === 'Escape') { renderSuggestions([]); input.blur(); }
+  });
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    clearTimeout(debounce);
+    submitSearch();
+  });
+
+  box.addEventListener('click', (e) => {
+    const li = e.target.closest('li[data-i]');
+    if (!li) return;
+    const place = state.suggestions[Number(li.dataset.i)];
+    if (place) selectPlace(place);
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!form.contains(e.target)) box.classList.remove('open');
+  });
+
+  $('unitToggle').addEventListener('click', () => {
+    state.units = state.units === 'c' ? 'f' : 'c';
+    saveState();
+    renderAll();
+  });
+
+  $('chartTabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('.tab');
+    if (!btn) return;
+    state.range = Number(btn.dataset.range);
+    Array.from($('chartTabs').children).forEach((b) => b.classList.toggle('active', b === btn));
+    chartState.hover = -1;
+    drawChart();
+  });
+
+  const canvas = $('tempChart');
+  canvas.addEventListener('mousemove', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    let nearest = -1;
+    let best = Infinity;
+    chartState.xs.forEach((cx, i) => {
+      const d = Math.abs(cx - x);
+      if (d < best) { best = d; nearest = i; }
+    });
+    if (best > 40) nearest = -1;
+    if (nearest !== chartState.hover) {
+      chartState.hover = nearest;
+      drawChart();
+    }
+  });
+  canvas.addEventListener('mouseleave', () => {
+    if (chartState.hover !== -1) {
+      chartState.hover = -1;
+      drawChart();
+    }
+  });
+
+  // Pause background animations while the page is scrolling to keep it buttery smooth
+  let scrollIdle;
+  window.addEventListener('scroll', () => {
+    const body = document.body;
+    if (!body.classList.contains('is-scrolling')) body.classList.add('is-scrolling');
+    clearTimeout(scrollIdle);
+    scrollIdle = setTimeout(() => body.classList.remove('is-scrolling'), 140);
+  }, { passive: true });
+
+  let resizeTimer;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(drawChart, 160);
+  });
+}
+
+/* ---------- boot ---------- */
+async function init() {
+  loadState();
+  buildBackground();
+  initEvents();
+  $('unitToggle').textContent = state.units === 'f' ? '°F' : '°C';
+
+  await loadPlace(state.place || DEFAULT_PLACE);
+
+  setInterval(() => {
+    if (state.data) renderCurrent();
+  }, 30000);
+
+  setInterval(() => {
+    if (state.place) loadPlace(state.place);
+  }, 15 * 60 * 1000);
+}
+
+document.addEventListener('DOMContentLoaded', init);
+
+
+
