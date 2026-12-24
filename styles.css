@@ -715,7 +715,7 @@ body[data-weather="thunder"] .lightning { animation: flash 7s linear infinite; }
   margin-top: auto;
   padding-top: 26px;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
 .stat {
@@ -731,6 +731,27 @@ body[data-weather="thunder"] .lightning { animation: flash 7s linear infinite; }
 .stat-value { font-size: 1.02rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .stat-extra { font-size: .72rem; color: var(--text-dim); }
 
+/* Цветовые уровни для плиток «Воздух» и «УФ-индекс» */
+.stat[data-level="good"], .stat[data-level="low"] { --stat-accent: #8fe8bd; }
+.stat[data-level="fair"] { --stat-accent: #c8eb8f; }
+.stat[data-level="moderate"], .stat[data-level="high"] { --stat-accent: #ffd166; }
+.stat[data-level="poor"] { --stat-accent: #ffb26b; }
+.stat[data-level="veryhigh"] { --stat-accent: #ff9f7a; }
+.stat[data-level="verypoor"] { --stat-accent: #ff8f8f; }
+.stat[data-level="extreme"] { --stat-accent: #dcb0ff; }
+.stat[data-level] .stat-value { color: var(--stat-accent, inherit); }
+.stat-aq .stat-label::before,
+.stat-uv .stat-label::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: 1px;
+  background: var(--stat-accent, transparent);
+}
+
 /* ===== Outfit ===== */
 .card-outfit { padding-bottom: 24px; display: flex; flex-direction: column; }
 .outfit-emoji {
@@ -742,7 +763,7 @@ body[data-weather="thunder"] .lightning { animation: flash 7s linear infinite; }
 }
 .outfit-title { margin: 12px 26px 0; font-size: 1.18rem; font-weight: 800; letter-spacing: -.01em; }
 .outfit-text { margin: 8px 26px 0; font-size: .88rem; line-height: 1.6; color: var(--text-dim); }
-.outfit-list { list-style: none; margin: 16px 26px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.outfit-list { list-style: none; margin: 16px 26px 18px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .outfit-list li {
   font-size: .78rem;
   font-weight: 600;
@@ -754,7 +775,7 @@ body[data-weather="thunder"] .lightning { animation: flash 7s linear infinite; }
 
 /* ===== Best walk window ===== */
 .walk-best {
-  margin: 18px 26px 0;
+  margin: auto 26px 0;
   padding: 14px 16px;
   border-radius: 20px;
   background: rgba(255,255,255,.09);
@@ -1286,6 +1307,15 @@ body.light .walk-best-ico { background: rgba(255, 255, 255, .6); border-color: r
 body.light .walk-best[data-quality="good"] .walk-best-time { color: #147a54; }
 body.light .walk-best[data-quality="ok"] .walk-best-time { color: #1c6aa8; }
 body.light .walk-best[data-quality="hard"] .walk-best-time { color: #a3591a; }
+body.light .stat[data-level="good"],
+body.light .stat[data-level="low"] { --stat-accent: #147a54; }
+body.light .stat[data-level="fair"] { --stat-accent: #4e7a1a; }
+body.light .stat[data-level="moderate"],
+body.light .stat[data-level="high"] { --stat-accent: #9a6400; }
+body.light .stat[data-level="poor"] { --stat-accent: #a84e12; }
+body.light .stat[data-level="veryhigh"] { --stat-accent: #b3541e; }
+body.light .stat[data-level="verypoor"] { --stat-accent: #b3261e; }
+body.light .stat[data-level="extreme"] { --stat-accent: #6f2da8; }
 
 /* ===== Responsive ===== */
 @media (max-width: 980px) {
@@ -1305,10 +1335,10 @@ body.light .walk-best[data-quality="hard"] .walk-best-time { color: #a3591a; }
   .outfit-emoji { padding: 14px 20px 0; }
   .outfit-title { margin: 10px 20px 0; }
   .outfit-text { margin: 8px 20px 0; }
-  .outfit-list { margin: 14px 20px 0; }
+  .outfit-list { margin: 14px 20px 14px; }
   .nowcast { padding: 10px 13px; gap: 10px; border-radius: 16px; }
   .nowcast-ico { font-size: 1.25rem; }
-  .walk-best { margin: 14px 20px 0; padding: 12px 14px; border-radius: 18px; }
+  .walk-best { margin: 0 20px 0; padding: 12px 14px; border-radius: 18px; }
   .walk-best-ico { width: 38px; height: 38px; font-size: 1.2rem; }
   .walk-best-time { font-size: 1.16rem; }
   .day-row { grid-template-columns: 76px 28px minmax(50px, 1fr) auto; gap: 10px; padding: 10px 8px; }

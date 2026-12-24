@@ -4,6 +4,7 @@
 const API = {
   forecast: 'https://api.open-meteo.com/v1/forecast',
   geocode: 'https://geocoding-api.open-meteo.com/v1/search',
+  air: 'https://air-quality-api.open-meteo.com/v1/air-quality',
 };
 
 const DEFAULT_PLACE = {
@@ -60,7 +61,10 @@ const state = {
   favActive: -1,
   favorites: [],
   lastUpdated: null,
+  air: null,
+  cachedAt: null,
 };
+const airState = { seq: 0, key: '' };
 
 /* ---------- utils ---------- */
 const $ = (id) => document.getElementById(id);
@@ -403,6 +407,100 @@ async function fetchWeather(place) {
   return res.json();
 }
 
+async function fetchAirQuality(place) {
+  const url = new URL(API.air);
+  url.searchParams.set('latitude', place.latitude);
+  url.searchParams.set('longitude', place.longitude);
+  url.searchParams.set('timezone', 'auto');
+  url.searchParams.set('current', 'european_aqi,pm2_5,pm10');
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('air quality failed');
+  const json = await res.json();
+  return json.current || null;
+}
+
+/* ---------- render: air quality & UV ---------- */
+const AQI_LEVELS = [
+  { max: 20, key: 'good', label: 'отлично' },
+  { max: 40, key: 'fair', label: 'хорошо' },
+  { max: 60, key: 'moderate', label: 'средне' },
+  { max: 80, key: 'poor', label: 'плохо' },
+  { max: 100, key: 'verypoor', label: 'очень плохо' },
+  { max: Infinity, key: 'extreme', label: 'критично' },
+];
+
+function aqiLevel(value) {
+  for (let i = 0; i < AQI_LEVELS.length; i++) {
+    if (value <= AQI_LEVELS[i].max) return AQI_LEVELS[i];
+  }
+  return AQI_LEVELS[AQI_LEVELS.length - 1];
+}
+
+function uvLevel(value) {
+  if (value < 3) return { key: 'low', label: 'низкий' };
+  if (value < 6) return { key: 'moderate', label: 'умеренный' };
+  if (value < 8) return { key: 'high', label: 'высокий' };
+  if (value < 11) return { key: 'veryhigh', label: 'очень высокий' };
+  return { key: 'extreme', label: 'экстремальный' };
+}
+
+function renderAir() {
+  const tile = $('statAir');
+  const valueEl = $('airValue');
+  const extraEl = $('airExtra');
+  if (!tile || !valueEl) return;
+
+  const air = state.air;
+  const aqi = air ? Number(air.european_aqi) : NaN;
+  if (!Number.isFinite(aqi)) {
+    tile.dataset.level = 'unknown';
+    valueEl.textContent = '—';
+    if (extraEl) extraEl.textContent = 'нет данных';
+    tile.title = 'Качество воздуха временно недоступно';
+    return;
+  }
+
+  const lvl = aqiLevel(aqi);
+  tile.dataset.level = lvl.key;
+  valueEl.textContent = Math.round(aqi);
+  if (extraEl) extraEl.textContent = lvl.label;
+
+  const parts = [`EAQI ${Math.round(aqi)} — ${lvl.label}`];
+  const pm25 = Number(air.pm2_5);
+  const pm10 = Number(air.pm10);
+  if (Number.isFinite(pm25)) parts.push(`PM2.5: ${pm25.toFixed(1)} мкг/м³`);
+  if (Number.isFinite(pm10)) parts.push(`PM10: ${pm10.toFixed(1)} мкг/м³`);
+  tile.title = parts.join(' · ');
+}
+
+function renderUv() {
+  const tile = $('statUv');
+  const valueEl = $('uvValue');
+  const extraEl = $('uvExtra');
+  const data = state.data;
+  if (!tile || !valueEl || !data) return;
+
+  const idx = currentHourIndex(data);
+  const hourlyUv = data.hourly && data.hourly.uv_index ? Number(data.hourly.uv_index[idx]) : NaN;
+  const dailyMax = data.daily && data.daily.uv_index_max ? Number(data.daily.uv_index_max[0]) : NaN;
+  const rawUv = Number.isFinite(hourlyUv) ? hourlyUv : dailyMax;
+  if (!Number.isFinite(rawUv)) {
+    tile.dataset.level = 'unknown';
+    valueEl.textContent = '—';
+    if (extraEl) extraEl.textContent = 'нет данных';
+    tile.title = 'УФ-индекс временно недоступен';
+    return;
+  }
+
+  const shown = Math.round(rawUv);
+  const lvl = uvLevel(shown);
+  tile.dataset.level = lvl.key;
+  valueEl.textContent = shown;
+  if (extraEl) extraEl.textContent = lvl.label;
+  tile.title = `Текущий УФ-индекс: ${rawUv.toFixed(1)}` +
+    (Number.isFinite(dailyMax) ? ` · максимум сегодня: ${dailyMax.toFixed(1)}` : '');
+}
+
 /* ---------- render: current ---------- */
 function localTimeString(timezone) {
   try {
@@ -446,8 +544,11 @@ function renderCurrent() {
   $('precipExtra').textContent = pop === null || pop === undefined ? '—' : `вероятность ${pop}%`;
 
   $('pressureValue').textContent = Math.round(cur.pressure_msl);
+  renderUv();
 
-  $('updatedAt').textContent = 'Обновлено: ' + new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  const updatedDate = state.cachedAt ? new Date(state.cachedAt) : new Date();
+  $('updatedAt').textContent = 'Обновлено: ' + updatedDate.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) +
+    (state.cachedAt ? ' · офлайн-копия' : '');
   state.lastUpdated = Date.now();
   renderNowcast();
 }
@@ -1626,6 +1727,7 @@ function renderAll() {
   renderWeekly();
   renderOutfit();
   renderWalkWindow();
+  renderAir();
   drawChart();
   renderSunMoon();
   $('unitToggle').textContent = state.units === 'f' ? '°F' : '°C';
@@ -1634,10 +1736,27 @@ function renderAll() {
 async function loadPlace(place) {
   const app = document.querySelector('.app');
   app.classList.add('loading');
+  const key = placeKey(place);
+  const seq = ++airState.seq;
+
+  fetchAirQuality(place).then((current) => {
+    if (seq !== airState.seq) return;
+    state.air = current;
+    airState.key = key;
+    renderAir();
+  }).catch((err) => {
+    if (seq !== airState.seq) return;
+    console.warn(err);
+    state.air = null;
+    renderAir();
+  });
+
   try {
     const data = await fetchWeather(place);
     state.place = place;
     state.data = data;
+    state.cachedAt = null;
+    if (airState.key !== key) state.air = null;
     saveState();
     renderAll();
   } catch (err) {
