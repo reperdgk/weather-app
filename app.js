@@ -18,6 +18,7 @@ const DEFAULT_PLACE = {
 
 const STORE_KEY = 'weatherapp.state.v1';
 const FAV_KEY = 'weatherapp.favorites.v1';
+const OFFLINE_KEY = 'weatherapp.offline.v1';
 
 const WMO = {
   0:  ['Ясно', '☀️', '🌙'],
@@ -64,7 +65,7 @@ const state = {
   air: null,
   cachedAt: null,
 };
-const airState = { seq: 0, key: '' };
+const airState = { seq: 0, key: '', pending: null, pendingKey: '' };
 
 /* ---------- utils ---------- */
 const $ = (id) => document.getElementById(id);
@@ -101,6 +102,29 @@ function saveState() {
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify({ place: state.place, units: state.units }));
   } catch (e) { /* ignore */ }
+}
+
+// Последний удачный прогноз для офлайн-режима (PWA).
+function saveOfflineSnapshot() {
+  if (!state.place || !state.data) return;
+  try {
+    localStorage.setItem(OFFLINE_KEY, JSON.stringify({
+      place: state.place,
+      data: state.data,
+      air: state.air || null,
+      savedAt: Date.now(),
+    }));
+  } catch (e) { /* переполнение хранилища или приватный режим */ }
+}
+
+function readOfflineSnapshot() {
+  try {
+    const raw = localStorage.getItem(OFFLINE_KEY);
+    if (!raw) return null;
+    const snap = JSON.parse(raw);
+    if (snap && snap.place && snap.data) return snap;
+  } catch (e) { /* ignore */ }
+  return null;
 }
 
 /* ---------- favorites ---------- */
@@ -1738,17 +1762,26 @@ async function loadPlace(place) {
   app.classList.add('loading');
   const key = placeKey(place);
   const seq = ++airState.seq;
+  const wasCached = !!state.cachedAt;
 
   fetchAirQuality(place).then((current) => {
     if (seq !== airState.seq) return;
-    state.air = current;
-    airState.key = key;
-    renderAir();
+    airState.pending = current;
+    airState.pendingKey = key;
+    if (state.place && placeKey(state.place) === key && !state.cachedAt) {
+      state.air = current;
+      airState.key = key;
+      renderAir();
+      saveOfflineSnapshot();
+    }
   }).catch((err) => {
     if (seq !== airState.seq) return;
     console.warn(err);
-    state.air = null;
-    renderAir();
+    if (state.cachedAt) return;
+    if (state.place && placeKey(state.place) === key) {
+      state.air = null;
+      renderAir();
+    }
   });
 
   try {
@@ -1756,12 +1789,30 @@ async function loadPlace(place) {
     state.place = place;
     state.data = data;
     state.cachedAt = null;
-    if (airState.key !== key) state.air = null;
+    if (airState.pendingKey === key) {
+      state.air = airState.pending;
+      airState.key = key;
+      airState.pendingKey = '';
+    } else {
+      state.air = null;
+    }
     saveState();
     renderAll();
+    saveOfflineSnapshot();
   } catch (err) {
     console.error(err);
-    showToast('Не удалось загрузить погоду. Проверьте соединение.');
+    const snap = readOfflineSnapshot();
+    if (snap && placeKey(snap.place) === key) {
+      state.place = snap.place;
+      state.data = snap.data;
+      state.air = snap.air || null;
+      airState.key = key;
+      state.cachedAt = snap.savedAt || Date.now();
+      renderAll();
+      if (!wasCached) showToast('Нет сети — показан сохранённый прогноз');
+    } else {
+      showToast('Не удалось загрузить погоду. Проверьте соединение.');
+    }
   } finally {
     app.classList.remove('loading');
   }
@@ -2079,6 +2130,17 @@ function initEvents() {
   });
 }
 
+/* ---------- PWA ---------- */
+function initPwa() {
+  if (!('serviceWorker' in navigator)) return;
+  if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') return;
+  const register = () => {
+    navigator.serviceWorker.register('sw.js').catch((err) => console.warn('SW registration failed', err));
+  };
+  if (document.readyState === 'complete') register();
+  else window.addEventListener('load', register);
+}
+
 /* ---------- boot ---------- */
 async function init() {
   loadState();
@@ -2087,6 +2149,7 @@ async function init() {
   initRadarMap();
   initSkyVisibility();
   initActivityPause();
+  initPwa();
   renderFavorites();
   $('unitToggle').textContent = state.units === 'f' ? '°F' : '°C';
 
