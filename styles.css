@@ -689,6 +689,28 @@ body[data-weather="thunder"] .lightning { animation: flash 7s linear infinite; }
 .hero-feels { margin: 6px 0 0; color: var(--text-dim); font-size: .9rem; }
 .hero-feels b { color: var(--text); font-weight: 700; }
 
+/* ===== Nowcast (осадки в ближайшие часы) ===== */
+.nowcast {
+  margin-top: 14px;
+  align-self: flex-start;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 16px;
+  border-radius: 18px;
+  background: rgba(255,255,255,.09);
+  border: 1px solid rgba(255,255,255,.14);
+}
+.nowcast[hidden] { display: none; }
+.nowcast-ico { flex: 0 0 auto; font-size: 1.4rem; line-height: 1; }
+.nowcast-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.nowcast-title { font-size: .92rem; font-weight: 700; line-height: 1.3; }
+.nowcast-sub { font-size: .76rem; color: var(--text-dim); line-height: 1.35; }
+.nowcast[data-kind="dry"] { background: rgba(140,230,190,.1); border-color: rgba(140,230,190,.26); }
+.nowcast[data-kind="upcoming"] { background: rgba(143,211,255,.12); border-color: rgba(143,211,255,.32); }
+.nowcast[data-kind="wet"] { background: rgba(110,193,255,.18); border-color: rgba(110,193,255,.42); }
+
 .hero-stats {
   margin-top: auto;
   padding-top: 26px;
@@ -729,6 +751,53 @@ body[data-weather="thunder"] .lightning { animation: flash 7s linear infinite; }
   background: rgba(255,255,255,.12);
   border: 1px solid rgba(255,255,255,.18);
 }
+
+/* ===== Best walk window ===== */
+.walk-best {
+  margin: 18px 26px 0;
+  padding: 14px 16px;
+  border-radius: 20px;
+  background: rgba(255,255,255,.09);
+  border: 1px solid rgba(255,255,255,.14);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.walk-best[hidden] { display: none; }
+.walk-best-ico {
+  flex: 0 0 auto;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 1.35rem;
+  line-height: 1;
+  background: rgba(255,255,255,.12);
+  border: 1px solid rgba(255,255,255,.18);
+}
+.walk-best-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.walk-best-label {
+  font-size: .68rem;
+  font-weight: 700;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.walk-best-time {
+  font-size: 1.28rem;
+  font-weight: 800;
+  letter-spacing: -.01em;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+.walk-best-note { font-size: .76rem; line-height: 1.45; color: var(--text-dim); }
+.walk-best[data-quality="good"] .walk-best-time { color: #8fe8bd; }
+.walk-best[data-quality="ok"] .walk-best-time { color: #9ad9ff; }
+.walk-best[data-quality="hard"] .walk-best-time { color: #ffc58f; }
+.walk-best[data-quality="good"] .walk-best-ico { background: rgba(140,230,190,.18); border-color: rgba(140,230,190,.4); }
+.walk-best[data-quality="ok"] .walk-best-ico { background: rgba(143,211,255,.16); border-color: rgba(143,211,255,.36); }
+.walk-best[data-quality="hard"] .walk-best-ico { background: rgba(255,180,110,.16); border-color: rgba(255,180,110,.38); }
 
 /* ===== Hourly ===== */
 .hourly-scroll {
@@ -1149,7 +1218,7 @@ body.light .radar-time.forecast { color: #1f6fb8; }
 .card-weekly {
   content-visibility: auto;
 }
-.card-outfit { contain-intrinsic-size: auto 340px; }
+.card-outfit { contain-intrinsic-size: auto 420px; }
 .card-hourly { contain-intrinsic-size: auto 244px; }
 .card-chart { contain-intrinsic-size: auto 320px; }
 .card-sky { contain-intrinsic-size: auto 440px; }
@@ -1211,6 +1280,12 @@ body.light .sky-now {
   border-color: rgba(255, 255, 255, .85);
 }
 body.light .sky-fact { background: rgba(255, 255, 255, .52); border-color: rgba(255, 255, 255, .78); }
+body.light .nowcast,
+body.light .walk-best { background: rgba(255, 255, 255, .48); border-color: rgba(255, 255, 255, .78); }
+body.light .walk-best-ico { background: rgba(255, 255, 255, .6); border-color: rgba(255, 255, 255, .85); }
+body.light .walk-best[data-quality="good"] .walk-best-time { color: #147a54; }
+body.light .walk-best[data-quality="ok"] .walk-best-time { color: #1c6aa8; }
+body.light .walk-best[data-quality="hard"] .walk-best-time { color: #a3591a; }
 
 /* ===== Responsive ===== */
 @media (max-width: 980px) {
@@ -1231,6 +1306,11 @@ body.light .sky-fact { background: rgba(255, 255, 255, .52); border-color: rgba(
   .outfit-title { margin: 10px 20px 0; }
   .outfit-text { margin: 8px 20px 0; }
   .outfit-list { margin: 14px 20px 0; }
+  .nowcast { padding: 10px 13px; gap: 10px; border-radius: 16px; }
+  .nowcast-ico { font-size: 1.25rem; }
+  .walk-best { margin: 14px 20px 0; padding: 12px 14px; border-radius: 18px; }
+  .walk-best-ico { width: 38px; height: 38px; font-size: 1.2rem; }
+  .walk-best-time { font-size: 1.16rem; }
   .day-row { grid-template-columns: 76px 28px minmax(50px, 1fr) auto; gap: 10px; padding: 10px 8px; }
   .day-temps { min-width: 72px; gap: 7px; }
   .radar-wrap { margin: 14px 14px 0; }

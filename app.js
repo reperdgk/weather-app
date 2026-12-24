@@ -387,7 +387,10 @@ async function fetchWeather(place) {
   url.searchParams.set('hourly', [
     'temperature_2m', 'apparent_temperature', 'weather_code',
     'precipitation_probability', 'is_day', 'wind_speed_10m',
+    'wind_gusts_10m', 'uv_index',
   ].join(','));
+  url.searchParams.set('minutely_15', 'precipitation,snowfall');
+  url.searchParams.set('forecast_minutely_15', '24');
   url.searchParams.set('daily', [
     'weather_code', 'temperature_2m_max', 'temperature_2m_min',
     'apparent_temperature_max', 'sunrise', 'sunset',
@@ -446,6 +449,120 @@ function renderCurrent() {
 
   $('updatedAt').textContent = 'Обновлено: ' + new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
   state.lastUpdated = Date.now();
+  renderNowcast();
+}
+
+/* ---------- render: rain nowcast ---------- */
+const NOWCAST_STEP_MS = 15 * 60000;
+const NOWCAST_HORIZON_MS = 180 * 60000;
+const NOWCAST_DRY_MM = 0.05;
+const NOWCAST_SNOW_CODES = [71, 73, 75, 77, 85, 86];
+
+function approxWaitLabel(ms) {
+  const mins = Math.max(5, Math.round(ms / 60000 / 5) * 5);
+  if (mins < 60) return `${mins} мин`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m ? `${h} ч ${m} мин` : `${h} ч`;
+}
+
+function renderNowcast() {
+  const box = $('nowcast');
+  if (!box) return;
+  const data = state.data;
+  const m = data && data.minutely_15;
+  if (!data || !m || !Array.isArray(m.time) || !m.time.length) {
+    box.hidden = true;
+    return;
+  }
+
+  const tz = data.timezone || (state.place && state.place.timezone);
+  const now = nowInZone(tz);
+  const precip = m.precipitation || [];
+  const snow = m.snowfall || [];
+
+  // Берём только интервалы, которые ещё не закончились.
+  const future = [];
+  for (let i = 0; i < m.time.length; i++) {
+    const start = parseLocalIso(m.time[i]);
+    if (start === null || start + NOWCAST_STEP_MS <= now) continue;
+    future.push({ i, start });
+  }
+  if (!future.length) {
+    box.hidden = true;
+    return;
+  }
+
+  const isWet = (idx) => (Number(precip[idx]) || 0) >= NOWCAST_DRY_MM;
+  const isSnowy = (idx) => {
+    if ((Number(snow[idx]) || 0) > 0) return true;
+    if (data.current && NOWCAST_SNOW_CODES.includes(data.current.weather_code)) return true;
+    return false;
+  };
+
+  const horizonEnd = now + NOWCAST_HORIZON_MS;
+  const nowIdx = future[0].i;
+  const currentWet = isWet(nowIdx);
+  const firstWet = future.find((f) => isWet(f.i)) || null;
+
+  const ico = $('nowcastIcon');
+  const title = $('nowcastTitle');
+  const sub = $('nowcastSub');
+
+  if (currentWet) {
+    const snowy = isSnowy(nowIdx);
+    const word = snowy ? 'снег' : 'дождь';
+    let stop = null;
+    for (let k = 1; k < future.length; k++) {
+      if (!isWet(future[k].i)) { stop = future[k].start; break; }
+    }
+    box.dataset.kind = 'wet';
+    box.hidden = false;
+    if (ico) ico.textContent = snowy ? '❄️' : '☔';
+    if (title) title.textContent = `Сейчас идёт ${word}`;
+    if (sub) {
+      if (stop !== null) {
+        const wait = stop - now;
+        sub.textContent = wait <= 5 * 60000 ? 'Скоро закончится' : `Закончится через ~${approxWaitLabel(wait)}`;
+      } else {
+        const last = future[future.length - 1];
+        const left = last.start + NOWCAST_STEP_MS - now;
+        const hoursLeft = Math.max(1, Math.floor(left / 3600000));
+        sub.textContent = `Продлится ещё минимум ${hoursLeft} ч`;
+      }
+    }
+    return;
+  }
+
+  if (firstWet && firstWet.start < horizonEnd) {
+    const snowy = isSnowy(firstWet.i);
+    const delay = firstWet.start - now;
+    box.dataset.kind = 'upcoming';
+    box.hidden = false;
+    if (ico) ico.textContent = snowy ? '🌨️' : '🌧️';
+    if (title) {
+      const Word = snowy ? 'Снег' : 'Дождь';
+      title.textContent = delay < 10 * 60000
+        ? `${Word} вот-вот начнётся`
+        : `${Word} начнётся через ~${approxWaitLabel(delay)}`;
+    }
+    if (sub) sub.textContent = `Ожидается около ${clockFromStamp(firstWet.start)}`;
+    return;
+  }
+
+  // В ближайшие 3 часа сухо.
+  box.dataset.kind = 'dry';
+  box.hidden = false;
+  if (ico) ico.textContent = '🌤️';
+  if (title) title.textContent = 'В ближайшие 3 часа без осадков';
+  if (sub) {
+    if (firstWet) {
+      const word = isSnowy(firstWet.i) ? 'снег' : 'дождь';
+      sub.textContent = `Позже, около ${clockFromStamp(firstWet.start)}, возможен ${word}`;
+    } else {
+      sub.textContent = 'Зонт на ближайшие 3 часа не нужен';
+    }
+  }
 }
 
 /* ---------- render: hourly ---------- */
@@ -601,6 +718,126 @@ function renderOutfit() {
   $('outfitText').textContent = text;
   $('outfitBadge').textContent = `ощущается ${fmtTemp(feels, true)}`;
   $('outfitList').innerHTML = extras.map((e) => `<li>${e}</li>`).join('');
+}
+
+/* ---------- render: best walk window ---------- */
+const WALK_MAX_HOURS = 12;
+const WALK_RAIN_CODES = [51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82];
+const WALK_SNOW_CODES = [71, 73, 75, 77, 85, 86];
+const WALK_STORM_CODES = [95, 96, 99];
+
+// Штраф за час прогулки: 0 — идеально, чем больше, тем хуже.
+function walkHourInfo(data, i) {
+  const h = data.hourly;
+  const feels = Number(h.apparent_temperature[i]);
+  const code = h.weather_code[i];
+  if (!Number.isFinite(feels) || typeof code !== 'number') return null;
+
+  const pop = Number(h.precipitation_probability[i]) || 0;
+  const wind = Number(h.wind_speed_10m[i]) || 0;
+  const gustRaw = h.wind_gusts_10m ? Number(h.wind_gusts_10m[i]) : wind;
+  const gust = Number.isFinite(gustRaw) ? gustRaw : wind;
+  const uvRaw = h.uv_index ? Number(h.uv_index[i]) : 0;
+  const uv = Number.isFinite(uvRaw) ? uvRaw : 0;
+  const isDay = h.is_day[i] === 1;
+
+  let penalty = 0;
+  // Комфортная ощущаемая температура — примерно 15…24 °C.
+  if (feels < 15) penalty += (15 - feels) * 2.4;
+  else if (feels > 24) penalty += (feels - 24) * 2.4;
+  // Осадки: вероятность + характер погоды по коду WMO.
+  penalty += pop * 0.45;
+  if (WALK_STORM_CODES.includes(code)) penalty += 55;
+  else if (WALK_RAIN_CODES.includes(code)) penalty += 24;
+  else if (WALK_SNOW_CODES.includes(code)) penalty += 20;
+  else if (code === 45 || code === 48) penalty += 14;
+  else if (code === 3) penalty += 3;
+  // Ветер, порывы и слишком высокий УФ.
+  if (wind > 5) penalty += (wind - 5) * 5;
+  if (gust > 11) penalty += (gust - 11) * 2;
+  if (uv > 6) penalty += (uv - 6) * 4;
+  if (!isDay) penalty += 3;
+
+  return { penalty, feels, pop, wind, code };
+}
+
+function renderWalkWindow() {
+  const root = $('walkBest');
+  if (!root) return;
+  const data = state.data;
+  if (!data || !data.hourly || !Array.isArray(data.hourly.time)) {
+    root.hidden = true;
+    return;
+  }
+
+  const h = data.hourly;
+  const start = currentHourIndex(data);
+  const hours = [];
+  for (let k = 0; k <= WALK_MAX_HOURS && start + k < h.time.length; k++) {
+    const info = walkHourInfo(data, start + k);
+    const stamp = parseLocalIso(h.time[start + k]);
+    if (!info || stamp === null) continue;
+    hours.push(Object.assign({ stamp }, info));
+  }
+  if (hours.length < 2) {
+    root.hidden = true;
+    return;
+  }
+
+  // Ищем лучшее окно длиной 2–4 часа: важен и средний балл, и самый плохой час.
+  let best = null;
+  const maxLen = Math.min(4, hours.length);
+  for (let len = 2; len <= maxLen; len++) {
+    for (let a = 0; a + len <= hours.length; a++) {
+      let sum = 0;
+      let worst = -Infinity;
+      for (let j = a; j < a + len; j++) {
+        sum += hours[j].penalty;
+        if (hours[j].penalty > worst) worst = hours[j].penalty;
+      }
+      const avg = sum / len;
+      const cost = avg + worst * 0.25;
+      if (!best || cost < best.cost - 0.01 || (Math.abs(cost - best.cost) <= 0.01 && len > best.len)) {
+        best = { a, len, avg, cost };
+      }
+    }
+  }
+  if (!best) {
+    root.hidden = true;
+    return;
+  }
+
+  const win = hours.slice(best.a, best.a + best.len);
+  const isNow = best.a === 0;
+  const fmtClock = (stamp) => {
+    const d = new Date(stamp);
+    return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+  };
+  const endStamp = win[win.length - 1].stamp + 3600000;
+  const range = isNow
+    ? `сейчас – ${fmtClock(endStamp)}`
+    : `${fmtClock(win[0].stamp)}–${fmtClock(endStamp)}`;
+
+  const avgOf = (pick) => win.reduce((s, x) => s + pick(x), 0) / win.length;
+  const feelsAvg = avgOf((x) => x.feels);
+  const windAvg = avgOf((x) => x.wind);
+  const popMax = Math.max(...win.map((x) => x.pop));
+  const wetCode = win.some((x) =>
+    WALK_RAIN_CODES.includes(x.code) || WALK_SNOW_CODES.includes(x.code) || WALK_STORM_CODES.includes(x.code));
+
+  let precipText = 'без осадков';
+  if (wetCode || popMax >= 55) precipText = `возможны осадки\u00A0(${Math.round(popMax)}%)`;
+  else if (popMax >= 25) precipText = `риск осадков\u00A0(${Math.round(popMax)}%)`;
+
+  const timeEl = $('walkBestTime');
+  const noteEl = $('walkBestNote');
+  if (timeEl) timeEl.textContent = range;
+  if (noteEl) {
+    noteEl.textContent = `${precipText} · ощущается ${fmtTemp(Math.round(feelsAvg), true)} · ветер ${Math.round(windAvg)}\u00A0м/с`;
+  }
+  root.dataset.quality = best.avg <= 16 ? 'good' : best.avg <= 32 ? 'ok' : 'hard';
+  root.title = `Окно рассчитано по ощущаемой температуре, ветру, вероятности осадков и УФ-индексу на ближайшие ${WALK_MAX_HOURS} часов.`;
+  root.hidden = false;
 }
 
 /* ---------- chart ---------- */
@@ -1388,6 +1625,7 @@ function renderAll() {
   renderHourly();
   renderWeekly();
   renderOutfit();
+  renderWalkWindow();
   drawChart();
   renderSunMoon();
   $('unitToggle').textContent = state.units === 'f' ? '°F' : '°C';
@@ -1739,6 +1977,7 @@ async function init() {
     if (document.hidden || !state.data || document.body.classList.contains('is-idle')) return;
     renderCurrent();
     renderSunMoon();
+    renderWalkWindow();
   }, 30000);
 
   setInterval(() => {

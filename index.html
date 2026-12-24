@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-<link rel="stylesheet" href="styles.css?v=12">
+<link rel="stylesheet" href="styles.css?v=13">
 </head>
 <body data-weather="clear-day">
 
@@ -76,6 +76,14 @@
       <p class="hero-desc" id="weatherDesc">Загрузка…</p>
       <p class="hero-feels">Ощущается как <b id="feelsLike">--°</b> · <span id="tempRange">--° / --°</span></p>
 
+      <div class="nowcast" id="nowcast" data-kind="dry" hidden>
+        <span class="nowcast-ico" id="nowcastIcon" aria-hidden="true">🌤️</span>
+        <span class="nowcast-copy">
+          <strong class="nowcast-title" id="nowcastTitle">Проверяем осадки…</strong>
+          <span class="nowcast-sub" id="nowcastSub">блиц-прогноз на ближайшие часы</span>
+        </span>
+      </div>
+
       <div class="hero-stats">
         <div class="stat">
           <span class="stat-label">Ветер</span>
@@ -109,6 +117,14 @@
       <p class="outfit-title" id="outfitTitle">Подбираем образ…</p>
       <p class="outfit-text" id="outfitText">—</p>
       <ul class="outfit-list" id="outfitList"></ul>
+      <div class="walk-best" id="walkBest" data-quality="ok" hidden>
+        <span class="walk-best-ico" aria-hidden="true">🚶</span>
+        <div class="walk-best-body">
+          <span class="walk-best-label">Лучшее время для прогулки</span>
+          <strong class="walk-best-time" id="walkBestTime">—</strong>
+          <span class="walk-best-note" id="walkBestNote">Считаем по погоде на ближайшие 12 часов…</span>
+        </div>
+      </div>
     </section>
 
     <section class="card card-hourly glass">
@@ -300,6 +316,6 @@
 </div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-<script src="app.js?v=13"></script>
+<script src="app.js?v=14"></script>
 </body>
 </html>
